@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Security;
@@ -24,7 +25,7 @@ public sealed record AuditLogDto(
     AuditAction Action,
     Guid? UserId,
     string? UserName,
-    string Changes,
+    JsonElement Changes,
     string? CorrelationId,
     string? IpAddress,
     DateTimeOffset CreatedAt);
@@ -70,12 +71,26 @@ internal sealed class AuditService : IAuditService
         var rows = await logs
             .OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id)
             .Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(a => new AuditLogDto(
+            .Select(a => new AuditRow(
                 a.Id, a.EntityType, a.EntityId, a.Action, a.UserId,
                 _db.Users.Where(u => u.Id == a.UserId).Select(u => u.DisplayName).FirstOrDefault(),
                 a.Changes, a.CorrelationId, a.IpAddress, a.CreatedAt))
             .ToListAsync(cancellationToken);
 
-        return new PagedResult<AuditLogDto>(rows, page, pageSize, total);
+        var items = rows.Select(r => new AuditLogDto(
+            r.Id, r.EntityType, r.EntityId, r.Action, r.UserId, r.UserName,
+            ParseChanges(r.Changes), r.CorrelationId, r.IpAddress, r.CreatedAt)).ToList();
+
+        return new PagedResult<AuditLogDto>(items, page, pageSize, total);
     }
+
+    private static JsonElement ParseChanges(string json)
+    {
+        using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
+        return document.RootElement.Clone();
+    }
+
+    private sealed record AuditRow(
+        Guid Id, string EntityType, Guid EntityId, AuditAction Action, Guid? UserId, string? UserName,
+        string Changes, string? CorrelationId, string? IpAddress, DateTimeOffset CreatedAt);
 }
