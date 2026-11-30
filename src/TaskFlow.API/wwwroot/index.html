@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TaskFlow</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <section id="login" class="login hidden">
+    <form id="login-form" class="login-card">
+      <div class="brand"><span class="brand-mark">T</span> TaskFlow</div>
+      <h1>Welcome back</h1>
+      <p class="muted">Sign in to your workspace.</p>
+      <label>Email<input id="login-email" type="email" autocomplete="username" required></label>
+      <label>Password<input id="login-password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="btn primary wide">Sign in</button>
+      <p id="login-error" class="error"></p>
+      <div class="demo-users">
+        <span class="muted small">Demo accounts</span>
+        <div id="demo-users"></div>
+      </div>
+    </form>
+  </section>
+
+  <div id="app" class="layout hidden">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark">T</span> TaskFlow</div>
+      <select id="workspace-select" class="workspace-select" aria-label="Workspace"></select>
+      <nav class="nav">
+        <a href="#" data-view="board" class="active"><span class="icon">▦</span> Board</a>
+        <a href="#" data-view="mine"><span class="icon">✓</span> My tasks</a>
+        <a href="#" data-view="activity"><span class="icon">↻</span> Activity</a>
+      </nav>
+      <div class="sidebar-section">
+        <div class="sidebar-title">Projects</div>
+        <ul id="project-list" class="project-list"></ul>
+      </div>
+      <div class="sidebar-footer">
+        <a href="/swagger" target="_blank" rel="noopener">API reference</a>
+        <a href="#" id="jobs-link" class="hidden">Jobs dashboard</a>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <div class="crumb" id="crumb"></div>
+          <h2 id="view-title"></h2>
+        </div>
+        <div class="topbar-actions">
+          <input id="search" class="search" type="search" placeholder="Search tasks…">
+          <button id="bell" class="icon-btn" title="Notifications">🔔<span id="unread" class="badge hidden">0</span></button>
+          <div id="me" class="me"></div>
+          <button id="logout" class="btn ghost">Sign out</button>
+        </div>
+      </header>
+
+      <div id="filters" class="filters">
+        <div id="board-members" class="avatars"></div>
+        <select id="filter-priority" aria-label="Priority">
+          <option value="">All priorities</option>
+          <option>Urgent</option><option>High</option><option>Medium</option><option>Low</option>
+        </select>
+        <span id="live" class="live" title="Real-time updates">● live</span>
+      </div>
+
+      <section id="board" class="board"></section>
+      <section id="list" class="list hidden"></section>
+    </main>
+
+    <aside id="drawer" class="drawer hidden" aria-label="Task details">
+      <div class="drawer-head">
+        <span id="drawer-key" class="muted"></span>
+        <button id="drawer-close" class="icon-btn" title="Close">✕</button>
+      </div>
+      <div id="drawer-body" class="drawer-body"></div>
+    </aside>
+
+    <div id="notifications" class="popover hidden"></div>
+  </div>
+
+  <div id="toasts" class="toasts"></div>
+
+  <script src="lib/signalr/signalr.min.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
