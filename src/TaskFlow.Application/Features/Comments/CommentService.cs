@@ -62,7 +62,7 @@ internal sealed class CommentService : ICommentService
     public async Task<CursorPage<CommentDto>> ListAsync(Guid workspaceId, Guid taskId, string? cursor, int limit, CancellationToken cancellationToken = default)
     {
         var task = await LoadTaskAsync(workspaceId, taskId, ProjectPermissions.Read, cancellationToken);
-        limit = Math.Clamp(limit, 1, 100);
+        limit = limit <= 0 ? 20 : Math.Min(limit, 100);
 
         var query = _db.Comments.AsNoTracking().Where(c => c.TaskId == task.Id);
         if (cursor is not null)

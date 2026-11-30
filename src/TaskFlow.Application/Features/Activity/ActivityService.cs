@@ -53,7 +53,7 @@ internal sealed class ActivityService : IActivityService
 
     private async Task<CursorPage<ActivityDto>> PageAsync(IQueryable<ActivityEntry> query, string? cursor, int limit, CancellationToken cancellationToken)
     {
-        limit = Math.Clamp(limit, 1, 100);
+        limit = limit <= 0 ? 20 : Math.Min(limit, 100);
         if (cursor is not null)
         {
             if (!TimeCursor.TryDecode(cursor, out var after))

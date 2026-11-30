@@ -74,7 +74,7 @@ internal sealed class NotificationService : INotificationService
     public async Task<CursorPage<NotificationDto>> ListAsync(bool unreadOnly, string? cursor, int limit, CancellationToken cancellationToken = default)
     {
         var userId = _currentUser.RequireUserId();
-        limit = Math.Clamp(limit, 1, MaxLimit);
+        limit = limit <= 0 ? 20 : Math.Min(limit, MaxLimit);
 
         var query = _db.Notifications.AsNoTracking().Where(n => n.UserId == userId);
         if (unreadOnly)
