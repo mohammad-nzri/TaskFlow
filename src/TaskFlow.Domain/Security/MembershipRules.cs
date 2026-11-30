@@ -31,15 +31,12 @@ public static class MembershipRules
 
     public static void EnsureCanRemove(WorkspaceRole actor, WorkspaceRole target, int ownerCount, bool isSelf)
     {
+        // Anyone may leave; removing others needs admin rights and cannot reach above the actor.
+        if (!isSelf && (actor < WorkspaceRole.Admin || target > actor || (target == actor && actor == WorkspaceRole.Admin)))
+            throw new ForbiddenException();
+
         if (target == WorkspaceRole.Owner && ownerCount <= 1)
             throw new ConflictException("last_owner", "A workspace must keep at least one owner.");
-
-        // Anyone may leave; removing others needs admin rights and cannot reach above the actor.
-        if (isSelf)
-            return;
-
-        if (actor < WorkspaceRole.Admin || target > actor || (target == actor && actor == WorkspaceRole.Admin))
-            throw new ForbiddenException();
     }
 
     public static void EnsureCanInvite(WorkspaceRole actor, WorkspaceRole invitedRole)
