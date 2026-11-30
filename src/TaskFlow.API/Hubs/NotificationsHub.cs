@@ -1,6 +1,6 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
-using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Security;
 using TaskFlow.Domain.Security;
 
@@ -17,12 +17,10 @@ namespace TaskFlow.API.Hubs;
 public sealed class NotificationsHub : Hub
 {
     private readonly IAccessControl _access;
-    private readonly ICurrentUser _currentUser;
 
-    public NotificationsHub(IAccessControl access, ICurrentUser currentUser)
+    public NotificationsHub(IAccessControl access)
     {
         _access = access;
-        _currentUser = currentUser;
     }
 
     public static string UserGroup(Guid userId) => $"user:{userId:N}";
@@ -33,14 +31,14 @@ public sealed class NotificationsHub : Hub
 
     public override async Task OnConnectedAsync()
     {
-        if (_currentUser.UserId is { } userId)
+        if (CurrentUserId() is { } userId)
             await Groups.AddToGroupAsync(Context.ConnectionId, UserGroup(userId));
         await base.OnConnectedAsync();
     }
 
     public async Task JoinWorkspace(Guid workspaceId)
     {
-        var userId = _currentUser.RequireUserId();
+        var userId = CurrentUserId() ?? throw new HubException("Sign in to continue.");
         if (await _access.GetWorkspaceRoleAsync(workspaceId, userId) is null)
             throw new HubException("Workspace not found.");
 
@@ -51,7 +49,7 @@ public sealed class NotificationsHub : Hub
 
     public async Task JoinProject(Guid workspaceId, Guid projectId)
     {
-        var userId = _currentUser.RequireUserId();
+        var userId = CurrentUserId() ?? throw new HubException("Sign in to continue.");
         var access = await _access.GetProjectAccessAsync(workspaceId, projectId, userId);
         if (access is null || !access.Can(ProjectPermissions.Read))
             throw new HubException("Project not found.");
@@ -60,4 +58,9 @@ public sealed class NotificationsHub : Hub
     }
 
     public Task LeaveProject(Guid projectId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, ProjectGroup(projectId));
+
+    // Hub calls arrive on long-lived (or, with long polling, unrelated) HTTP requests, so the identity
+    // comes from the connection rather than the current request.
+    private Guid? CurrentUserId() =>
+        Guid.TryParse(Context.User?.FindFirstValue(ClaimTypes.NameIdentifier) ?? Context.User?.FindFirstValue("sub"), out var id) ? id : null;
 }
