@@ -1,0 +1,63 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.SignalR;
+using TaskFlow.Application.Abstractions;
+using TaskFlow.Application.Security;
+using TaskFlow.Domain.Security;
+
+namespace TaskFlow.API.Hubs;
+
+/// <summary>
+/// Real-time channel for the web client. Every connection joins its user group automatically;
+/// workspace and project groups are joined explicitly and only after an access check.
+/// </summary>
+/// <remarks>
+/// Server events: <c>notification</c>, <c>boardChanged</c>, <c>projectChanged</c>, <c>membershipChanged</c>.
+/// </remarks>
+[Authorize]
+public sealed class NotificationsHub : Hub
+{
+    private readonly IAccessControl _access;
+    private readonly ICurrentUser _currentUser;
+
+    public NotificationsHub(IAccessControl access, ICurrentUser currentUser)
+    {
+        _access = access;
+        _currentUser = currentUser;
+    }
+
+    public static string UserGroup(Guid userId) => $"user:{userId:N}";
+
+    public static string WorkspaceGroup(Guid workspaceId) => $"workspace:{workspaceId:N}";
+
+    public static string ProjectGroup(Guid projectId) => $"project:{projectId:N}";
+
+    public override async Task OnConnectedAsync()
+    {
+        if (_currentUser.UserId is { } userId)
+            await Groups.AddToGroupAsync(Context.ConnectionId, UserGroup(userId));
+        await base.OnConnectedAsync();
+    }
+
+    public async Task JoinWorkspace(Guid workspaceId)
+    {
+        var userId = _currentUser.RequireUserId();
+        if (await _access.GetWorkspaceRoleAsync(workspaceId, userId) is null)
+            throw new HubException("Workspace not found.");
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, WorkspaceGroup(workspaceId));
+    }
+
+    public Task LeaveWorkspace(Guid workspaceId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, WorkspaceGroup(workspaceId));
+
+    public async Task JoinProject(Guid workspaceId, Guid projectId)
+    {
+        var userId = _currentUser.RequireUserId();
+        var access = await _access.GetProjectAccessAsync(workspaceId, projectId, userId);
+        if (access is null || !access.Can(ProjectPermissions.Read))
+            throw new HubException("Project not found.");
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, ProjectGroup(projectId));
+    }
+
+    public Task LeaveProject(Guid projectId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, ProjectGroup(projectId));
+}
