@@ -8,6 +8,8 @@ public sealed class Mediator : IMediator
 {
     private static readonly ConcurrentDictionary<Type, RequestHandlerWrapper> RequestWrappers = new();
 
+    private static readonly ConcurrentDictionary<Type, Func<object, INotification, CancellationToken, Task>> Publishers = new();
+
     private readonly IServiceProvider _serviceProvider;
 
     public Mediator(IServiceProvider serviceProvider)
@@ -36,6 +38,24 @@ public sealed class Mediator : IMediator
         foreach (var handler in handlers)
         {
             await handler.Handle(notification, cancellationToken);
+        }
+    }
+
+    public async Task PublishEvent(INotification notification, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(notification);
+
+        var handlerType = typeof(INotificationHandler<>).MakeGenericType(notification.GetType());
+        var invoke = Publishers.GetOrAdd(notification.GetType(), static type =>
+        {
+            var method = typeof(INotificationHandler<>).MakeGenericType(type).GetMethod("Handle")!;
+            return (handler, n, ct) => (Task)method.Invoke(handler, [n, ct])!;
+        });
+
+        foreach (var handler in _serviceProvider.GetServices(handlerType))
+        {
+            if (handler is not null)
+                await invoke(handler, notification, cancellationToken);
         }
     }
 }

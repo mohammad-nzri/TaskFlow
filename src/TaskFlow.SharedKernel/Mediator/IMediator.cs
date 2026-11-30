@@ -9,4 +9,10 @@ public interface IMediator
 
     Task Publish<TNotification>(TNotification notification, CancellationToken cancellationToken = default)
         where TNotification : INotification;
+
+    /// <summary>
+    /// Publishes a notification whose concrete type is only known at run time, such as domain events
+    /// collected from entities.
+    /// </summary>
+    Task PublishEvent(INotification notification, CancellationToken cancellationToken = default);
 }
