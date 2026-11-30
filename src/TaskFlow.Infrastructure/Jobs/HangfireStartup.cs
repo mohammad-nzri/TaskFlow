@@ -18,6 +18,8 @@ namespace TaskFlow.Infrastructure.Jobs;
 /// </summary>
 public sealed class HangfireStartup : IStartupPipeline
 {
+    public const string SchemaName = "hangfire";
+
     public int Priority => 1100;
 
     public void ConfigureServices(IServiceCollection services, IConfiguration configuration)
@@ -38,7 +40,7 @@ public sealed class HangfireStartup : IStartupPipeline
             .UseRecommendedSerializerSettings()
             .UsePostgreSqlStorage(
                 storage => storage.UseNpgsqlConnection(connectionString),
-                new PostgreSqlStorageOptions { SchemaName = "hangfire", PrepareSchemaIfNecessary = true }));
+                new PostgreSqlStorageOptions { SchemaName = SchemaName, PrepareSchemaIfNecessary = false }));
 
         if (options.ServerEnabled)
         {
