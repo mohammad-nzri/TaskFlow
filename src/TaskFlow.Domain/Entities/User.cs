@@ -92,6 +92,16 @@ public sealed class User : BaseEntity, IHasTimestamps, IAuditable
 
     public void GrantSystemAdmin() => IsSystemAdmin = true;
 
+    /// <summary>
+    /// Takes away system administration. Tokens issued while the user was an administrator stop
+    /// working on the next request.
+    /// </summary>
+    public void RevokeSystemAdmin()
+    {
+        IsSystemAdmin = false;
+        RotateSecurityStamp();
+    }
+
     public void RotateSecurityStamp()
     {
         SecurityStamp = NewStamp();
