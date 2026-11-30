@@ -158,9 +158,17 @@ public sealed class TaskItem : BaseEntity, IWorkspaceScoped, IHasTimestamps, IAu
     }
 
     /// <summary>
+    /// Keeps <see cref="CompletedAt"/> in line with the column the task was created in.
+    /// </summary>
+    public void SyncCompletion(ColumnCategory category, DateTimeOffset now) =>
+        CompletedAt = category == ColumnCategory.Done ? CompletedAt ?? now : null;
+
+    /// <summary>
     /// Used when a column is renumbered; not a user-visible move.
     /// </summary>
     public void Reposition(double position) => Position = position;
+
+    public void MarkDeleted(Guid actorId) => Raise(new TaskDeletedEvent(WorkspaceId, ProjectId, Id, actorId));
 
     public void MarkReminderSent(DateTimeOffset now) => ReminderSentAt = now;
 
