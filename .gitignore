@@ -1,0 +1,29 @@
+## .NET
+bin/
+obj/
+*.user
+*.suo
+*.userprefs
+.vs/
+.vscode/*
+!.vscode/launch.json
+.idea/
+*.swp
+
+## Test results
+TestResults/
+coverage/
+*.coverage
+*.trx
+
+## Logs
+logs/
+*.log
+
+## Secrets
+appsettings.*.local.json
+.env
+
+## OS
+.DS_Store
+Thumbs.db
