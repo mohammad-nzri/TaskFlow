@@ -29,13 +29,17 @@ public sealed class DailyDigestJob
     public async Task<int> RunAsync(CancellationToken cancellationToken = default)
     {
         var now = _clock.GetUtcNow();
-        var endOfDay = new DateTimeOffset(now.UtcDateTime.Date.AddDays(1), TimeSpan.Zero);
+        var startOfDay = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
+        var endOfDay = startOfDay.AddDays(1);
 
-        // A digest per user and workspace, only for workspaces the user still belongs to.
+        // A digest per user and workspace, only for workspaces the user still belongs to, and only once
+        // a day: a retried or manually triggered run skips people who already got today's digest.
         var rows = await _db.Tasks.AsNoTracking()
             .Where(t => t.AssigneeId != null && t.CompletedAt == null
                 && !_db.Projects.Any(p => p.Id == t.ProjectId && p.IsArchived)
-                && _db.WorkspaceMembers.Any(m => m.WorkspaceId == t.WorkspaceId && m.UserId == t.AssigneeId))
+                && _db.WorkspaceMembers.Any(m => m.WorkspaceId == t.WorkspaceId && m.UserId == t.AssigneeId)
+                && !_db.Notifications.Any(n => n.UserId == t.AssigneeId && n.WorkspaceId == t.WorkspaceId
+                    && n.Type == NotificationType.DailyDigest && n.CreatedAt >= startOfDay))
             .GroupBy(t => new { UserId = t.AssigneeId!.Value, t.WorkspaceId })
             .Select(g => new
             {
