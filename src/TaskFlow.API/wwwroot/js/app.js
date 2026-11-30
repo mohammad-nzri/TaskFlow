@@ -454,7 +454,7 @@
       }
     }
 
-    $("#drawer-body").replaceChildren(
+    $("#drawer-body").replaceChildren(...[
       el("h3", {}, task.title),
       task.labels.length ? el("div", { class: "card-labels" }, task.labels.map(label)) : null,
       el("div", { class: "props" },
@@ -469,14 +469,15 @@
       checklist,
       editable ? newItem : null,
       el("h4", {}, `Comments (${comments.length})`),
-      comments.map((c) => el("div", { class: "comment" }, avatar(c.author),
+      el("div", { class: "comments" }, comments.map((c) => el("div", { class: "comment" }, avatar(c.author),
         el("div", { class: "comment-body" }, el("b", {}, c.author?.displayName ?? "Former member"),
-          el("span", { class: "muted small" }, ` · ${new Date(c.createdAt).toLocaleString()}`), el("div", {}, c.body)))),
+          el("span", { class: "muted small" }, ` · ${new Date(c.createdAt).toLocaleString()}`), el("div", {}, c.body))))),
       ["Editor", "Manager"].includes(state.board?.myRole) ? commentForm : null,
       el("h4", {}, "History"),
       el("ul", { class: "feed" }, activity.map((a) => el("li", {}, avatar(a.actor),
         el("div", {}, el("b", {}, a.actor?.displayName ?? "Someone"), " ", describe(a),
-          el("div", { class: "muted small" }, new Date(a.createdAt).toLocaleString()))))));
+          el("div", { class: "muted small" }, new Date(a.createdAt).toLocaleString())))))
+    ].filter(Boolean));
   }
 
   // ---- Notifications and real time ----------------------------------------
