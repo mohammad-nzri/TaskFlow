@@ -375,8 +375,9 @@ internal sealed class ProjectService : IProjectService
 
         var teams = await _db.ProjectTeams.AsNoTracking()
             .Where(t => t.ProjectId == projectId)
-            .Join(_db.Teams, g => g.TeamId, t => t.Id, (g, t) => new ProjectTeamDto(t.Id, t.Name, g.Role))
-            .OrderBy(t => t.TeamName)
+            .Join(_db.Teams, g => g.TeamId, t => t.Id, (g, t) => new { t.Id, t.Name, g.Role })
+            .OrderBy(t => t.Name).ThenBy(t => t.Id)
+            .Select(t => new ProjectTeamDto(t.Id, t.Name, t.Role))
             .ToListAsync(cancellationToken);
 
         return new ProjectAccessDto(members.Select(m => new ProjectMemberDto(m.User.ToSummary(), m.Role)).ToList(), teams);
