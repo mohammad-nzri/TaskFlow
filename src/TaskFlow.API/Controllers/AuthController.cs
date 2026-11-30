@@ -1,8 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
-using TaskFlow.API.Extensions;
 using TaskFlow.Application.Features.Auth;
 using TaskFlow.Infrastructure.Identity;
 using TaskFlow.Infrastructure.Jobs;
@@ -12,8 +10,10 @@ namespace TaskFlow.API.Controllers;
 /// <summary>
 /// Registration, sign-in and session management.
 /// </summary>
+/// <remarks>
+/// Sign-in, registration and refresh are limited per IP address (<c>RateLimiting:AuthPermitLimit</c> per minute).
+/// </remarks>
 [Route("api/auth")]
-[EnableRateLimiting(ServiceCollectionExtensions.AuthRateLimitPolicy)]
 public sealed class AuthController : ApiControllerBase
 {
     private readonly IAuthService _auth;

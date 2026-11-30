@@ -19,7 +19,6 @@ namespace TaskFlow.API.Extensions;
 
 public static class ServiceCollectionExtensions
 {
-    public const string AuthRateLimitPolicy = "auth";
     public const string ApiRateLimitPolicy = "api";
     public const string CorsPolicy = "clients";
 
@@ -160,12 +159,16 @@ public static class ServiceCollectionExtensions
                         "Too many requests. Please wait a moment and try again.", "rate_limited")));
             };
 
-            // Sign-in endpoints: a small fixed window per IP address against password guessing.
-            options.AddPolicy(AuthRateLimitPolicy, context =>
+            // Sign-in endpoints: a small fixed window per IP address against password guessing. It is a
+            // global limiter, so it applies on top of the per-user policy that every controller gets.
+            options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
             {
+                if (!IsSignInRequest(context.Request))
+                    return RateLimitPartition.GetNoLimiter(string.Empty);
+
                 var permitLimit = context.RequestServices.GetRequiredService<IConfiguration>().GetValue("RateLimiting:AuthPermitLimit", 20);
                 return RateLimitPartition.GetFixedWindowLimiter(
-                    context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                    $"auth:{context.Connection.RemoteIpAddress}",
                     _ => new FixedWindowRateLimiterOptions { PermitLimit = permitLimit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 });
             });
 
@@ -191,12 +194,22 @@ public static class ServiceCollectionExtensions
         return services;
     }
 
+    private static bool IsSignInRequest(HttpRequest request) =>
+        HttpMethods.IsPost(request.Method)
+        && (request.Path.StartsWithSegments("/api/auth/login")
+            || request.Path.StartsWithSegments("/api/auth/register")
+            || request.Path.StartsWithSegments("/api/auth/refresh"));
+
     public static IServiceCollection AddRealtime(this IServiceCollection services, IConfiguration configuration)
     {
         var signalR = services.AddSignalR(options =>
         {
             options.MaximumReceiveMessageSize = 32 * 1024;
             options.EnableDetailedErrors = false;
+        }).AddJsonProtocol(options =>
+        {
+            // Same wire format as the REST API: enums travel as their names.
+            options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter());
         });
 
         // With Redis configured, the backplane lets an event raised on one instance reach clients on every instance.
