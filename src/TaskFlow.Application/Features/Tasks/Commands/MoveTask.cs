@@ -43,6 +43,16 @@ internal sealed class MoveTaskCommandHandler : IRequestHandler<MoveTaskCommand, 
             throw new ConcurrencyConflictException("task");
         _db.ExpectVersion(task, request.ExpectedVersion);
 
+        // Parallel moves on one board would otherwise compute their positions from the same neighbours.
+        return await _db.InTransactionAsync(async ct =>
+        {
+            await _db.LockBoardAsync(task.ProjectId, ct);
+            return await MoveAsync(task, request, ct);
+        }, cancellationToken);
+    }
+
+    private async Task<TaskDetailsDto> MoveAsync(TaskItem task, MoveTaskCommand request, CancellationToken cancellationToken)
+    {
         var target = await _db.BoardColumns.FirstOrDefaultAsync(c => c.Id == request.ColumnId && c.ProjectId == task.ProjectId, cancellationToken)
             ?? throw new DomainException("invalid_column", "The column does not belong to this task's project.");
 

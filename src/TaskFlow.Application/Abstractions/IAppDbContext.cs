@@ -62,6 +62,12 @@ public interface IAppDbContext
     Task<T> InTransactionAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Inside a transaction, takes the project's row lock so card positions on its board are computed by
+    /// one request at a time. Task creation takes the same lock when it reserves a task number.
+    /// </summary>
+    Task LockBoardAsync(Guid projectId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Atomically reserves the next task number of a project.
     /// </summary>
     Task<int> NextTaskNumberAsync(Guid projectId, CancellationToken cancellationToken = default);

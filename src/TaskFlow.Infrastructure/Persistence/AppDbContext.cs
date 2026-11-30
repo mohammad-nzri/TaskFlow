@@ -124,6 +124,16 @@ public sealed class AppDbContext : DbContext, IAppDbContext
             cancellationToken);
     }
 
+    public async Task LockBoardAsync(Guid projectId, CancellationToken cancellationToken = default)
+    {
+        if (!Database.IsRelational())
+            return;
+
+        await Database
+            .SqlQuery<Guid>($"SELECT id AS \"Value\" FROM projects WHERE id = {projectId} FOR UPDATE")
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<int> NextTaskNumberAsync(Guid projectId, CancellationToken cancellationToken = default)
     {
         if (!Database.IsRelational())
