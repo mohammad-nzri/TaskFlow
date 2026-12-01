@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
 using TaskFlow.IntegrationTests.Infrastructure;
 
 namespace TaskFlow.IntegrationTests;
@@ -207,6 +208,23 @@ public sealed class WorkspaceAccessTests : IntegrationTestBase
         (await client.PostAsJsonAsync($"/api/workspaces/{own.Id}/tasks/{foreignTask.Id}/comments", new { body = "hi" })).StatusCode.Should().Be(HttpStatusCode.NotFound);
         var search = await GetAsync<PagedResult<TaskSummaryResult>>(client, $"/api/workspaces/{own.Id}/tasks");
         search.TotalCount.Should().Be(0);
+    }
+
+    [SkippableFact]
+    public async Task Removing_a_member_drops_their_project_and_team_grants()
+    {
+        SkipWhenPostgresIsUnavailable();
+        using var alex = await ClientForAsync(ApiFactory.AdminEmail);
+        var workspace = await DemoWorkspaceAsync(alex);
+        var mobile = await ProjectAsync(alex, workspace.Id, "MOB");
+        var linaId = await UserIdAsync(alex, workspace.Id, Lina);
+        (await alex.PutAsJsonAsync($"/api/workspaces/{workspace.Id}/projects/{mobile.Id}/members/{linaId}", new { role = "Viewer" }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await alex.DeleteAsync($"/api/workspaces/{workspace.Id}/members/{linaId}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await Factory.DbAsync(db => db.ProjectMembers.CountAsync(m => m.UserId == linaId && m.WorkspaceId == workspace.Id))).Should().Be(0);
+        (await Factory.DbAsync(db => db.TeamMembers.CountAsync(m => m.UserId == linaId && m.WorkspaceId == workspace.Id))).Should().Be(0);
     }
 
     [SkippableFact]
