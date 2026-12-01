@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
 using StackExchange.Redis;
 using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Caching;
@@ -27,7 +28,10 @@ public sealed class InfrastructureStartup : IStartupApplication
     {
         services.TryAddSingleton(TimeProvider.System);
 
-        services.Configure<SeedOptions>(configuration.GetSection(SeedOptions.SectionName));
+        services.AddOptions<SeedOptions>()
+            .Bind(configuration.GetSection(SeedOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<SeedOptions>, SeedOptionsValidator>();
         services.Configure<RedisOptions>(configuration.GetSection(RedisOptions.SectionName));
         services.AddOptions<JwtOptions>()
             .Bind(configuration.GetSection(JwtOptions.SectionName))

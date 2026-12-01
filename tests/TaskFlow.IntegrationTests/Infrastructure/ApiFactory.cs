@@ -21,10 +21,13 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     private readonly PostgresFixture _postgres;
     private readonly IReadOnlyDictionary<string, string?> _overrides;
     private readonly Action<IServiceCollection>? _configureServices;
+    private readonly string _environment;
 
-    public ApiFactory(PostgresFixture postgres, IReadOnlyDictionary<string, string?>? overrides = null, Action<IServiceCollection>? configureServices = null)
+    public ApiFactory(PostgresFixture postgres, IReadOnlyDictionary<string, string?>? overrides = null,
+        Action<IServiceCollection>? configureServices = null, string environment = "Testing")
     {
         _postgres = postgres;
+        _environment = environment;
         _overrides = overrides ?? new Dictionary<string, string?>();
         _configureServices = configureServices;
         DatabaseName = postgres.CreateDatabaseName();
@@ -47,7 +50,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseEnvironment("Testing");
+        builder.UseEnvironment(_environment);
 
         var settings = new Dictionary<string, string?>
         {
