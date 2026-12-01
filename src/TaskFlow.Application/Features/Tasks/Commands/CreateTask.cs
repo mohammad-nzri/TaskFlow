@@ -55,9 +55,12 @@ internal sealed class CreateTaskCommandHandler : IRequestHandler<CreateTaskComma
 
         if (request.IdempotencyKey is null)
         {
-            var task = await CreateAsync(request, userId, cancellationToken);
-            await _db.SaveChangesAsync(cancellationToken);
-            return new CreateTaskResult(await _reader.DetailsAsync(task, cancellationToken), Replayed: false);
+            return await _db.InTransactionAsync(async ct =>
+            {
+                var task = await CreateAsync(request, userId, ct);
+                await _db.SaveChangesAsync(ct);
+                return new CreateTaskResult(await _reader.DetailsAsync(task, ct), Replayed: false);
+            }, cancellationToken);
         }
 
         var fingerprint = Fingerprint(request);
@@ -87,6 +90,9 @@ internal sealed class CreateTaskCommandHandler : IRequestHandler<CreateTaskComma
 
     private async Task<TaskItem> CreateAsync(CreateTaskCommand request, Guid userId, CancellationToken cancellationToken)
     {
+        // Same lock as card moves: the new card's position is computed from the current last card.
+        await _db.LockBoardAsync(request.ProjectId, cancellationToken);
+
         var columns = await _db.BoardColumns.AsNoTracking()
             .Where(c => c.ProjectId == request.ProjectId)
             .OrderBy(c => c.Position).ThenBy(c => c.Id)

@@ -188,6 +188,28 @@ public sealed class BoardTests : IntegrationTestBase
     }
 
     [SkippableFact]
+    public async Task Parallel_creates_in_one_column_get_distinct_positions()
+    {
+        SkipWhenPostgresIsUnavailable();
+        var token = (await LoginAsync(David)).AccessToken;
+        using var david = CreateClient(token);
+        var workspace = await DemoWorkspaceAsync(david);
+        var web = await ProjectAsync(david, workspace.Id, "WEB");
+        var column = (await BoardAsync(david, workspace.Id, web.Id)).Columns[0];
+
+        await Task.WhenAll(Enumerable.Range(0, 20).Select(async i =>
+        {
+            using var client = CreateClient(token);
+            (await CreateTaskAsync(client, workspace.Id, web.Id, new { title = $"Parallel {i}", columnId = column.Id }))
+                .EnsureSuccessStatusCode();
+        }));
+
+        var after = (await BoardAsync(david, workspace.Id, web.Id)).Columns[0].Tasks;
+        after.Should().HaveCount(column.Tasks.Count + 20);
+        after.Select(t => t.Position).Should().OnlyHaveUniqueItems();
+    }
+
+    [SkippableFact]
     public async Task Columns_with_tasks_cannot_be_deleted()
     {
         SkipWhenPostgresIsUnavailable();
