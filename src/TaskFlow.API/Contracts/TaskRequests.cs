@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using TaskFlow.Application.Features.Tasks;
 using TaskFlow.Domain.Enums;
 
@@ -29,7 +30,7 @@ public sealed record AssignTaskRequest(Guid? AssigneeId, uint? Version);
 /// <c>Index</c> is the 0-based position in the target column, counted without the moved card.
 /// <c>Version</c> is required: moves always check for concurrent changes.
 /// </summary>
-public sealed record MoveTaskRequest(Guid ColumnId, int Index, uint Version);
+public sealed record MoveTaskRequest(Guid ColumnId, int Index, [Required] uint? Version);
 
 public sealed record ChecklistItemRequest(string Text, bool IsDone = false);
 

@@ -69,7 +69,7 @@ public sealed class TasksController : ApiControllerBase
     [ProducesResponseType(typeof(TaskDetailsDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public Task<TaskDetailsDto> Move(Guid workspaceId, Guid taskId, MoveTaskRequest request, CancellationToken cancellationToken) =>
-        _mediator.Send(new MoveTaskCommand(workspaceId, taskId, request.ColumnId, request.Index, request.Version), cancellationToken);
+        _mediator.Send(new MoveTaskCommand(workspaceId, taskId, request.ColumnId, request.Index, request.Version!.Value), cancellationToken);
 
     [HttpDelete("{taskId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
