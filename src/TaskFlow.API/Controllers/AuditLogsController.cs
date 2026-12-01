@@ -7,7 +7,8 @@ using TaskFlow.SharedKernel.Paging;
 namespace TaskFlow.API.Controllers;
 
 /// <summary>
-/// Field-level change history of the workspace, recorded for every insert, update and delete.
+/// Field-level change history of the workspace, recorded for inserts, updates and deletes of auditable
+/// entities saved through EF Core (bulk statements and database cascades are not recorded).
 /// Secrets are masked. Admins and owners only.
 /// </summary>
 [Route("api/workspaces/{workspaceId:guid}/audit-logs")]

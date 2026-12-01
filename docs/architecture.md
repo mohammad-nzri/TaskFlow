@@ -47,7 +47,8 @@ both its own id and the workspace id. Access is resolved once per request:
 | Risk | Protection |
 | --- | --- |
 | Lost update on a task | `xmin` concurrency token; clients send `version`, stale ones get `409` |
-| Two parallel moves on one board computing the same position | Row lock on the project for the duration of the move |
+| Two parallel moves or creates on one board computing the same position | Row lock on the project for the duration of the move or create |
+| Two owners stepping down or leaving at the same time | Row lock on the workspace; owner count and the actor's role are re-read under the lock |
 | Duplicate task on retry | Unique `(user_id, scope, key)` plus body fingerprint |
 | Two tasks with the same number | Atomic `UPDATE ... RETURNING` on the project |
 | Double reminder from overlapping job runs | Conditional update on `reminder_sent_at IS NULL` before notifying |
@@ -66,6 +67,13 @@ rather than when the token expires.
 SignalR clients send the token in the `access_token` query string, which is only read for
 `/hubs/notifications`. Hub methods take the user from the connection's principal, not from the HTTP
 context, because with long polling a hub call can arrive on a different request.
+
+A WebSocket outlives the request that authenticated it, so the hub keeps its own record of open
+connections (`HubConnectionRegistry`: user, token stamp, joined workspaces and projects).
+`HubSessionGuard` uses it in three places: `UserSecurityChangedEvent` closes the user's connections whose
+stamp is no longer valid; membership, team and project access events take connections out of groups
+they can no longer see; and a hub filter re-checks the session before every hub method. A background
+sweep (`Realtime:RevalidateSeconds`) re-checks everything, for changes made through another instance.
 
 The Hangfire dashboard cannot send a bearer header, so a system admin exchanges the access token for a
 short-lived `HttpOnly`, `SameSite=Strict` cookie scoped to the dashboard path. The dashboard filter
@@ -90,7 +98,8 @@ stable order.
 They answer different questions. **Activity** is product data for users ("Sara moved WEB-5 to Review"),
 written by the application where the intent is known. **Audit** is a technical record for admins,
 written by `AuditInterceptor` for every insert, update and delete of `IAuditable` entities, in the same
-`SaveChanges` call so it cannot be skipped by a service. Changed properties are stored as JSON with old
+`SaveChanges` call so it cannot be skipped by a service. Bulk `ExecuteUpdate` / `ExecuteDelete`
+statements and database cascades bypass `SaveChanges` and are not recorded. Changed properties are stored as JSON with old
 and new values; properties marked sensitive (`PasswordHash`, `TokenHash`, `SecurityStamp`) are
 written as `***`.
 
@@ -101,6 +110,12 @@ implementation keeps a key index for prefix removal and a per-key lock so a miss
 The Redis implementation scans keys under the instance prefix. Cache entries are only removed by event
 handlers, never updated in place, so a failed write cannot leave a newer value in the cache than in the
 database.
+
+Redis calls have short client timeouts and a circuit breaker: after a failure the cache is bypassed for
+a while and the factory runs against PostgreSQL. Removals skipped while the breaker is open mark the
+cache as stale, and the whole instance prefix is cleared before Redis is used again. Domain event
+handlers are isolated from each other by the mediator: a handler that throws is logged and the others
+still run, so a cache or push failure after a commit never turns a saved change into an error response.
 
 ## Testing approach
 

@@ -42,8 +42,9 @@ idempotent creates, background jobs on Hangfire and an audit trail written by an
 - Two parallel refreshes with the same token cannot both succeed: rotation is a conditional update.
 - Security stamp in every access token. Changing the password, signing out everywhere, deactivation or a
   change of system admin rights invalidates tokens that were already issued, on the next request.
-- Account lockout after repeated failed sign-ins, BCrypt password hashing, rate limit on sign-in,
-  registration and refresh per IP address.
+- Account lockout after repeated failed sign-ins (a locked account gets the same answer as a wrong
+  password or an unknown email), BCrypt password hashing, rate limit on sign-in, registration and
+  refresh per IP address.
 
 **Workspaces, teams and projects**
 
@@ -67,8 +68,13 @@ idempotent creates, background jobs on Hangfire and an audit trail written by an
 **Platform**
 
 - Notifications stored per user and pushed over SignalR; optional Redis backplane for several instances.
+  Live updates follow access: removing a member or a grant stops their updates at once, and signing out
+  everywhere closes open connections.
+- Redis is optional and never a single point of failure: short timeouts and a circuit breaker fall back
+  to PostgreSQL when it is slow or down.
 - Hangfire jobs for due date reminders, a daily digest and data cleanup, with an admin-only dashboard.
-- Audit log of every change to auditable entities, with old and new values and secrets masked.
+- Audit log of changes to auditable entities saved through EF Core, with old and new values and secrets
+  masked (bulk updates and deletes and database cascades are not recorded).
 - Optimistic concurrency (`xmin`), `Idempotency-Key` on task creation, RFC 7807 problem responses with
   stable error codes, correlation ids, Serilog, health checks, Swagger with JWT support.
 
@@ -166,6 +172,7 @@ TaskFlow.sln
 ### Option 1: Docker Compose
 
 ```bash
+cp .env.example .env      # then fill in POSTGRES_PASSWORD, JWT_SIGNING_KEY and ADMIN_PASSWORD
 docker compose up --build
 ```
 
@@ -177,8 +184,10 @@ docker compose up --build
 | http://localhost:8080/health/ready | Readiness (PostgreSQL, Redis) |
 
 Compose starts PostgreSQL 16 and Redis 7, waits until both are healthy, then starts the API with demo
-data. Set `JWT_SIGNING_KEY`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` in your shell or an `.env` file to
-override the defaults.
+data. There are no default secrets: `POSTGRES_PASSWORD`, `JWT_SIGNING_KEY` (at least 32 characters, e.g.
+`openssl rand -base64 48`) and `ADMIN_PASSWORD` must be set in `.env` or the shell, otherwise Compose
+stops with an error naming the missing value. PostgreSQL and Redis are published on `127.0.0.1` only;
+only the API listens on the network.
 
 ### Option 2: Run locally
 
@@ -186,16 +195,29 @@ Requirements: .NET 8 SDK and PostgreSQL 14 or newer. Redis is optional; without 
 in-memory cache and a single-instance SignalR.
 
 ```bash
-docker run -d --name taskflow-pg -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16-alpine
-docker run -d --name taskflow-redis -p 6379:6379 redis:7-alpine   # optional
+docker run -d --name taskflow-pg -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:5432:5432 postgres:16-alpine
+docker run -d --name taskflow-redis -p 127.0.0.1:6379:6379 redis:7-alpine   # optional
 
 dotnet run --project src/TaskFlow.API --launch-profile http
 ```
 
-The `Development` environment ships with a signing key, Swagger enabled and demo data. Open
+Any PostgreSQL 14+ works; the default connection string is
+`Host=localhost;Port=5432;Database=taskflow;Username=postgres;Password=postgres` (override it with
+`ConnectionStrings__Postgres`). The database is created by the migrations.
+
+The `http` profile runs the `Development` environment on http://localhost:5100: Swagger enabled, demo
+data, and a random signing key generated at start-up (`Jwt:GenerateKeyIfMissing`), so no key is stored
+in the repository and tokens stop working when the process restarts; just sign in again. Open
 http://localhost:5100 for the demo client or http://localhost:5100/swagger for the API. Migrations run
-on start-up (`Database:MigrateOnStartup`). To use Redis, set
-`ConnectionStrings__Redis=localhost:6379`.
+on start-up (`Database:MigrateOnStartup`). To use Redis, set `ConnectionStrings__Redis=localhost:6379`.
+
+For HTTPS on https://localhost:5101 use the `https` profile after trusting the ASP.NET Core development
+certificate once:
+
+```bash
+dotnet dev-certs https --trust
+dotnet run --project src/TaskFlow.API --launch-profile https
+```
 
 ### Demo accounts (Development and Compose)
 
@@ -209,7 +231,8 @@ on start-up (`Database:MigrateOnStartup`). To use Redis, set
 
 Demo data has two projects: *Website Redesign* (`WEB`, visible to the workspace) and *Mobile App*
 (`MOB`, private, granted to the Engineering team), with labels, checklists, comments and activity.
-Seeding only runs against an empty database.
+Seeding only runs against an empty database. The demo passwords above are public: use them for a
+local demo only and never seed sample data on a server that is reachable by others.
 
 ## Configuration
 
@@ -221,8 +244,12 @@ All values can be set in `appsettings.json`, user secrets or environment variabl
 | `ConnectionStrings:Postgres` | `Host=localhost;Port=5432;Database=taskflow;Username=postgres;Password=postgres` | |
 | `ConnectionStrings:Redis` | *(empty)* | Empty: in-memory cache, no backplane |
 | `Redis:InstanceName` | `taskflow:` | Key prefix for cache entries and SignalR channels |
+| `Redis:TimeoutMilliseconds` | `500` | Connect, sync and async timeout of every Redis call |
+| `Redis:BreakSeconds` | `15` | How long the cache is bypassed after a Redis failure |
+| `Realtime:RevalidateSeconds` | `30` | How often open hub connections are re-checked (session and access) |
 | `Database:MigrateOnStartup` | `true` | Apply migrations and seed on start-up |
 | `Jwt:SigningKey` | *(empty)* | **Required**, at least 32 characters |
+| `Jwt:GenerateKeyIfMissing` | `false` (`true` in Development) | Use a random per-process key when none is set; local development only |
 | `Jwt:Issuer` / `Jwt:Audience` | `TaskFlow` / `TaskFlow.Clients` | |
 | `Jwt:AccessTokenMinutes` | `15` | |
 | `Security:RefreshTokenDays` | `14` | |
@@ -343,20 +370,30 @@ task (`201`); a retry with the same key and body returns the same task with `200
 Keys are scoped per user and kept for `Retention:IdempotencyHours`.
 
 **Audit.** An EF Core `SaveChangesInterceptor` writes an `audit_logs` row for every insert, update and
-delete of auditable entities in the same transaction, with changed properties as JSON. Password and
+delete of auditable entities that goes through `SaveChanges`, in the same transaction, with changed properties as JSON. Password and
 token hashes are stored as `***`.
 
 ## Real time and notifications
 
 Clients connect to `/hubs/notifications` with their access token. Every connection joins a group for its
-user; clients call `JoinWorkspace(workspaceId)` and `JoinProject(projectId)` to receive workspace and
-board events. Membership and project access are checked on join.
+user; clients call `JoinWorkspace(workspaceId)` and `JoinProject(workspaceId, projectId)` to receive
+workspace and board events. Membership and project access are checked on join, and again whenever they
+change: when a member is removed, loses a team or project grant or a project becomes private to them,
+their connections leave the groups they can no longer see. A password change, sign-out everywhere,
+deactivation or revoked admin rights close the user's open connections (`sessionEnded`), every hub call
+re-checks the session, and all connections are re-checked every `Realtime:RevalidateSeconds` (which
+also covers changes made through another instance).
+
+Notifications are only created for people who can see the project at that moment. Removing a member
+also deletes their notifications for that workspace and unassigns their open tasks.
 
 | Event | Sent to | Payload |
 | --- | --- | --- |
 | `notification` | user | A stored notification: `TaskAssigned`, `CommentAdded` (comments on own or assigned tasks, mentions), `TaskDueSoon`, `DailyDigest`, `InvitationReceived`, `RoleChanged` |
 | `boardChanged` | project | `{ projectId, taskId, kind, actorId }` with `kind` one of `created`, `updated`, `moved`, `assigned`, `deleted`, `commented`, `board` |
 | `projectChanged` | workspace | `{ workspaceId, projectId }` when a project is renamed, archived or its access changes |
+| `membershipChanged` | user | `{ workspaceId, role }` when the user's workspace role changes or they are removed (`role: null`) |
+| `sessionEnded` | connection | Sent before the server closes a connection whose session is no longer valid |
 
 Notifications are stored first and then pushed, so a client that was offline reads them from
 `GET /api/notifications`. With `ConnectionStrings:Redis` set, the Redis backplane delivers events to
@@ -390,6 +427,13 @@ grouped by prefix, and `RemoveByPrefixAsync` drops a whole group:
 Invalidation happens in event handlers after the commit. Integration tests check that every change shows
 up on the next read, with both implementations.
 
+Redis is a cache and a backplane, not a dependency. Every call has a short timeout
+(`Redis:TimeoutMilliseconds`); after a failure the cache is bypassed for `Redis:BreakSeconds` and reads
+go straight to PostgreSQL, so an outage costs one timeout rather than one per request. Invalidations
+missed while Redis was unreachable are not lost: before the cache is used again, all entries under the
+instance prefix are dropped. Real-time pushes are sent in the background and never delay or fail a
+request. `/health/ready` reports Redis as `Degraded`, not `Unhealthy`, so the instance stays in rotation.
+
 ## Error format
 
 Errors are RFC 7807 problem details with a stable `code` and the request's `traceId`:
@@ -414,7 +458,7 @@ Errors are RFC 7807 problem details with a stable `code` and the request's `trac
 | 409 | `concurrency_conflict`, `last_owner`, `last_manager`, `column_not_empty`, `email_taken`, `already_member`... |
 | 422 | `idempotency_key_reused`, `invalid_cursor`, `invalid_assignee`, `invalid_column`, `project_archived`... |
 | 429 | `rate_limited` (with `Retry-After`) |
-| 503 | `database_unavailable` |
+| 503 | `database_unavailable` (PostgreSQL only; Redis problems never surface as errors) |
 
 ## Testing
 
@@ -426,25 +470,30 @@ export TASKFLOW_TEST_REDIS="localhost:6379"   # optional
 dotnet test tests/TaskFlow.IntegrationTests
 ```
 
-- **Unit tests** (98): role permissions, effective project access, membership rules, card positioning,
-  task rules, cursors, sequential ids, mediator pipeline, memory cache, JWT and BCrypt, and application
-  services on the EF Core in-memory provider with a fake clock.
-- **Integration tests** (93): the real API through `WebApplicationFactory` on PostgreSQL. Every test gets
+- **Unit tests** (108): role permissions, effective project access, membership rules, card positioning,
+  task rules, cursors, sequential ids, mediator pipeline (including failing event handlers), memory
+  cache, JWT and BCrypt, and application services on the EF Core in-memory provider with a fake clock,
+  including the permission checks inside each service.
+- **Integration tests** (114): the real API through `WebApplicationFactory` on PostgreSQL. Every test gets
   its own database (`taskflow_test_<run>_<n>`), created by migrations and dropped afterwards;
   leftovers of crashed runs older than six hours are dropped at the next start. They cover registration,
   refresh rotation and reuse detection under parallel requests, revocation of issued tokens, rate limits,
-  tenant isolation for every route family, roles and team grants, boards and parallel moves, stale
-  versions, idempotency under parallel retries, search and paging, comments, mentions and notifications
-  over SignalR, cache invalidation, audit masking, jobs and the dashboard guard.
-- Without `TASKFLOW_TEST_POSTGRES` the integration tests start PostgreSQL in a container with
-  Testcontainers when Docker is available, and are skipped otherwise. With `TASKFLOW_TEST_REDIS` the
-  same tests run against the Redis cache and backplane.
+  tenant isolation for every route family, roles and team grants, parallel owner changes, boards with
+  parallel moves and creates, stale versions, idempotency under parallel retries, search and paging,
+  comments, mentions and notifications over SignalR, live updates stopping after access is lost, hub
+  connections closed on sign-out, cache invalidation, a Redis server that stops answering, audit
+  masking, jobs and the dashboard guard.
+- **Without `TASKFLOW_TEST_POSTGRES`** the integration tests start PostgreSQL in a container with
+  Testcontainers when Docker is available, and are **skipped** otherwise (the run still passes, so check
+  the skipped count). Set `TASKFLOW_REQUIRE_DB=1` to make a missing database fail the run instead; CI
+  does. With `TASKFLOW_TEST_REDIS` the same tests run against the Redis cache and backplane.
 
 ## CI and Docker
 
-`.github/workflows/ci.yml` restores, builds with warnings as errors, runs unit tests and integration
-tests against PostgreSQL 16 and Redis 7 service containers, uploads test results, then builds the Docker
-image. The `Dockerfile` is a two-stage build that runs as the non-root `app` user on port 8080.
+`.github/workflows/ci.yml` restores, checks formatting (`dotnet format --verify-no-changes`) and
+vulnerable packages (direct and transitive), builds with warnings as errors, runs unit tests and
+integration tests against PostgreSQL 16 and Redis 7 service containers (with `TASKFLOW_REQUIRE_DB=1`),
+uploads test results, then builds the Docker image. The `Dockerfile` is a two-stage build that runs as the non-root `app` user on port 8080.
 
 ## Postman
 
@@ -468,7 +517,8 @@ What is in place:
   characters. Swagger is off outside Development unless enabled.
 - Access tokens are short-lived and re-checked against the security stamp, the active flag and the
   system admin flag on every request; refresh tokens rotate with reuse detection.
-- Health checks split into liveness and readiness (PostgreSQL, Redis) for orchestrators.
+- Health checks split into liveness and readiness for orchestrators: PostgreSQL down is `Unhealthy`,
+  Redis down only `Degraded`.
 - Stateless instances: cache and SignalR scale out through Redis, Hangfire coordinates through
   PostgreSQL, and job processing can be limited to some instances.
 - Structured logs with correlation ids; unexpected errors never return stack traces outside Development.
@@ -483,4 +533,6 @@ Before a real deployment:
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Third-party components and their licenses, including Hangfire (LGPL-3.0, used
+unmodified as a NuGet dependency) and the bundled SignalR JavaScript client (MIT), are listed in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
