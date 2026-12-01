@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using TaskFlow.SharedKernel.Mediator.Internal;
 
 namespace TaskFlow.SharedKernel.Mediator;
@@ -37,7 +39,7 @@ public sealed class Mediator : IMediator
         var handlers = _serviceProvider.GetServices<INotificationHandler<TNotification>>();
         foreach (var handler in handlers)
         {
-            await handler.Handle(notification, cancellationToken);
+            await RunHandlerAsync(handler, notification, () => handler.Handle(notification, cancellationToken));
         }
     }
 
@@ -55,7 +57,21 @@ public sealed class Mediator : IMediator
         foreach (var handler in _serviceProvider.GetServices(handlerType))
         {
             if (handler is not null)
-                await invoke(handler, notification, cancellationToken);
+                await RunHandlerAsync(handler, notification, () => invoke(handler, notification, cancellationToken));
+        }
+    }
+
+    private async Task RunHandlerAsync(object handler, INotification notification, Func<Task> handle)
+    {
+        try
+        {
+            await handle();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            var logger = _serviceProvider.GetService<ILogger<Mediator>>() ?? NullLogger<Mediator>.Instance;
+            logger.LogError(ex, "Handler {Handler} failed for {Notification}; the change itself is already saved",
+                handler.GetType().Name, notification.GetType().Name);
         }
     }
 }

@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace TaskFlow.IntegrationTests.Infrastructure;
 
@@ -38,10 +39,17 @@ public abstract class IntegrationTestBase : IAsyncLifetime
 
     protected virtual IReadOnlyDictionary<string, string?>? Settings => null;
 
+    /// <summary>
+    /// Extra service registrations for one test class, applied after the application's own.
+    /// </summary>
+    protected virtual void ConfigureServices(IServiceCollection services)
+    {
+    }
+
     public Task InitializeAsync()
     {
         if (_postgres.IsAvailable)
-            _factory = new ApiFactory(_postgres, Settings);
+            _factory = new ApiFactory(_postgres, Settings, ConfigureServices);
         return Task.CompletedTask;
     }
 

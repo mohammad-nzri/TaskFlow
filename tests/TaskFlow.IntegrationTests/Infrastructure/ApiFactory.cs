@@ -19,11 +19,13 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
     private readonly PostgresFixture _postgres;
     private readonly IReadOnlyDictionary<string, string?> _overrides;
+    private readonly Action<IServiceCollection>? _configureServices;
 
-    public ApiFactory(PostgresFixture postgres, IReadOnlyDictionary<string, string?>? overrides = null)
+    public ApiFactory(PostgresFixture postgres, IReadOnlyDictionary<string, string?>? overrides = null, Action<IServiceCollection>? configureServices = null)
     {
         _postgres = postgres;
         _overrides = overrides ?? new Dictionary<string, string?>();
+        _configureServices = configureServices;
         DatabaseName = postgres.CreateDatabaseName();
     }
 
@@ -72,6 +74,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             builder.UseSetting(key, value);
 
         builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(settings));
+
+        if (_configureServices is not null)
+            builder.ConfigureServices(_configureServices);
     }
 
     public override async ValueTask DisposeAsync()

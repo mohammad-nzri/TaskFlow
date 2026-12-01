@@ -11,6 +11,8 @@ public class MediatorTests
 
     public sealed record SomethingHappened : INotification;
 
+    public sealed record SomethingBroke : INotification;
+
     public sealed class PingHandler : IRequestHandler<Ping, string>
     {
         public Task<string> Handle(Ping request, CancellationToken cancellationToken) => Task.FromResult($"pong: {request.Message}");
@@ -26,6 +28,21 @@ public class MediatorTests
         public Task Handle(SomethingHappened notification, CancellationToken cancellationToken)
         {
             recorder.Calls.Add("first");
+            return Task.CompletedTask;
+        }
+    }
+
+    public sealed class FailingListener : INotificationHandler<SomethingBroke>
+    {
+        public Task Handle(SomethingBroke notification, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("cache is down");
+    }
+
+    public sealed class SurvivingListener(Recorder recorder) : INotificationHandler<SomethingBroke>
+    {
+        public Task Handle(SomethingBroke notification, CancellationToken cancellationToken)
+        {
+            recorder.Calls.Add("survivor");
             return Task.CompletedTask;
         }
     }
@@ -117,6 +134,19 @@ public class MediatorTests
         await scope.ServiceProvider.GetRequiredService<IMediator>().PublishEvent(notification);
 
         provider.GetRequiredService<Recorder>().Calls.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task A_failing_event_handler_does_not_fail_the_publisher_or_stop_the_others()
+    {
+        using var provider = BuildProvider();
+        using var scope = provider.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+        await mediator.Publish(new SomethingBroke());
+        await mediator.PublishEvent(new SomethingBroke());
+
+        provider.GetRequiredService<Recorder>().Calls.Should().Equal("survivor", "survivor");
     }
 
     [Fact]
