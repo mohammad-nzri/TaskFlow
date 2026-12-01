@@ -18,7 +18,7 @@ Requirements: .NET 8 SDK and a PostgreSQL 14+ server reachable with the default 
 `ConnectionStrings__Postgres`).
 
 ```bash
-git clone <this repository> TaskFlow && cd TaskFlow
+git clone https://github.com/mohammad-nzri/TaskFlow.git && cd TaskFlow
 dotnet run --project src/TaskFlow.API --launch-profile http
 ```
 
