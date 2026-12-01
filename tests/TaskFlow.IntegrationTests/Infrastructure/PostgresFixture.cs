@@ -77,7 +77,7 @@ public sealed class PostgresFixture : IAsyncLifetime
         {
             try
             {
-                _container = new PostgreSqlBuilder().WithImage("postgres:16-alpine").Build();
+                _container = new PostgreSqlBuilder("postgres:16-alpine").Build();
                 using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
                 await _container.StartAsync(timeout.Token);
                 ServerConnectionString = _container.GetConnectionString();
