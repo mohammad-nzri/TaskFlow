@@ -37,6 +37,8 @@ jobs:
       DOTNET_CLI_TELEMETRY_OPTOUT: true
       TASKFLOW_TEST_POSTGRES: Host=localhost;Port=5432;Username=postgres;Password=postgres
       TASKFLOW_TEST_REDIS: localhost:6379
+      # Fail instead of skipping the integration tests if the database service is missing.
+      TASKFLOW_REQUIRE_DB: "1"
 
     steps:
       - uses: actions/checkout@v4
@@ -47,6 +49,14 @@ jobs:
 
       - name: Restore
         run: dotnet restore TaskFlow.sln
+
+      - name: Check formatting
+        run: dotnet format TaskFlow.sln --verify-no-changes --no-restore
+
+      - name: Check for vulnerable packages
+        run: |
+          dotnet list TaskFlow.sln package --vulnerable --include-transitive | tee vulnerable.txt
+          if grep -q -i "has the following vulnerable packages" vulnerable.txt; then exit 1; fi
 
       - name: Build
         run: dotnet build TaskFlow.sln -c Release --no-restore -warnaserror

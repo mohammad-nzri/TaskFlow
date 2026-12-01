@@ -10,7 +10,7 @@ namespace TaskFlow.IntegrationTests.Infrastructure;
 /// <remarks>
 /// Order of preference: the <c>TASKFLOW_TEST_POSTGRES</c> environment variable (any database name in it
 /// is ignored), then a throwaway container through Testcontainers. When neither is available the
-/// tests are skipped.
+/// tests are skipped, unless <c>TASKFLOW_REQUIRE_DB</c> is set (as in CI): then they fail.
 /// <para>
 /// Every database created during a run starts with <see cref="RunPrefix"/>. Each factory drops its own
 /// database when it is disposed; whatever is left (for example after a crashed test) is dropped when
@@ -21,6 +21,7 @@ public sealed class PostgresFixture : IAsyncLifetime
 {
     public const string ConnectionStringVariable = "TASKFLOW_TEST_POSTGRES";
     public const string RedisVariable = "TASKFLOW_TEST_REDIS";
+    public const string RequireVariable = "TASKFLOW_REQUIRE_DB";
     private const string Prefix = "taskflow_test_";
 
     private PostgreSqlContainer? _container;
@@ -30,6 +31,26 @@ public sealed class PostgresFixture : IAsyncLifetime
     public string? SkipReason { get; private set; }
 
     public bool IsAvailable => ServerConnectionString is not null;
+
+    /// <summary>
+    /// Whether a missing database must fail the run instead of skipping the tests.
+    /// </summary>
+    public static bool IsRequired(string? value) =>
+        value is not null && (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));
+
+    public void EnsureAvailable() =>
+        EnsureAvailable(IsAvailable, SkipReason, IsRequired(Environment.GetEnvironmentVariable(RequireVariable)));
+
+    public static void EnsureAvailable(bool isAvailable, string? reason, bool required)
+    {
+        if (isAvailable)
+            return;
+
+        if (required)
+            throw new InvalidOperationException($"{RequireVariable} is set but no database is available: {reason}");
+
+        throw new SkipException(reason ?? "PostgreSQL is not available.");
+    }
 
     /// <summary>
     /// Optional Redis server; without it the API runs on the in-memory cache.

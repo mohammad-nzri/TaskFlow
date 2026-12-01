@@ -59,7 +59,7 @@ public abstract class IntegrationTestBase : IAsyncLifetime
             await _factory.DisposeAsync();
     }
 
-    protected void SkipWhenPostgresIsUnavailable() => Skip.IfNot(_postgres.IsAvailable, _postgres.SkipReason);
+    protected void SkipWhenPostgresIsUnavailable() => _postgres.EnsureAvailable();
 
     protected HttpClient CreateClient(string? accessToken = null)
     {
