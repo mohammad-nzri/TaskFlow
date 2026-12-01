@@ -10,13 +10,21 @@ namespace TaskFlow.API.Hubs;
 public sealed class SignalRRealtimeNotifier : IRealtimeNotifier
 {
     private readonly IHubContext<NotificationsHub> _hub;
+    private readonly HubSessionGuard _guard;
     private readonly ILogger<SignalRRealtimeNotifier> _logger;
 
-    public SignalRRealtimeNotifier(IHubContext<NotificationsHub> hub, ILogger<SignalRRealtimeNotifier> logger)
+    public SignalRRealtimeNotifier(IHubContext<NotificationsHub> hub, HubSessionGuard guard, ILogger<SignalRRealtimeNotifier> logger)
     {
         _hub = hub;
+        _guard = guard;
         _logger = logger;
     }
+
+    public Task EndInvalidSessionsAsync(Guid userId, CancellationToken cancellationToken = default) =>
+        _guard.EndInvalidSessionsAsync(userId, cancellationToken);
+
+    public Task RefreshAccessAsync(Guid workspaceId, Guid? userId = null, CancellationToken cancellationToken = default) =>
+        _guard.RefreshAccessAsync(workspaceId, userId, cancellationToken);
 
     public Task ToUsersAsync(IEnumerable<Guid> userIds, string eventName, object payload, CancellationToken cancellationToken = default)
     {

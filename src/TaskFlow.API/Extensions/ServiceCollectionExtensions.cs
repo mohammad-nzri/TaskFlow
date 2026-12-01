@@ -5,6 +5,7 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -207,6 +208,7 @@ public static class ServiceCollectionExtensions
         {
             options.MaximumReceiveMessageSize = 32 * 1024;
             options.EnableDetailedErrors = false;
+            options.AddFilter<SessionValidationHubFilter>();
         }).AddJsonProtocol(options =>
         {
             // Same wire format as the REST API: enums travel as their names.
@@ -224,6 +226,10 @@ public static class ServiceCollectionExtensions
             });
         }
 
+        services.AddSingleton<HubConnectionRegistry>();
+        services.AddSingleton<HubSessionGuard>();
+        services.AddSingleton<SessionValidationHubFilter>();
+        services.AddHostedService<HubSessionSweeper>();
         services.AddSingleton<IRealtimeNotifier, SignalRRealtimeNotifier>();
         return services;
     }

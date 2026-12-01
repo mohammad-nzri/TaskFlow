@@ -61,6 +61,17 @@ public interface IRealtimeNotifier
     Task ToProjectAsync(Guid projectId, string eventName, object payload, CancellationToken cancellationToken = default);
 
     Task ToWorkspaceAsync(Guid workspaceId, string eventName, object payload, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Closes the user's open connections whose session is no longer valid.
+    /// </summary>
+    Task EndInvalidSessionsAsync(Guid userId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Re-checks access for connections that joined the workspace or one of its projects (only the
+    /// given user's when <paramref name="userId"/> is set) and stops live updates they may no longer see.
+    /// </summary>
+    Task RefreshAccessAsync(Guid workspaceId, Guid? userId = null, CancellationToken cancellationToken = default);
 }
 
 public interface IEmailSender

@@ -4,6 +4,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using TaskFlow.IntegrationTests.Infrastructure;
 
 namespace TaskFlow.IntegrationTests;
@@ -20,6 +22,23 @@ public sealed class CollaborationTests : IntegrationTestBase
             options.AccessTokenProvider = () => Task.FromResult<string?>(accessToken);
             options.HttpMessageHandlerFactory = _ => Factory.Server.CreateHandler();
             options.Transports = HttpTransportType.LongPolling;
+        })
+        .Build();
+
+    // Over WebSockets the connection outlives the authenticated request that opened it, so token checks
+    // on each HTTP request (which long polling gets for free) do not apply.
+    private HubConnection CreateWebSocketHub(string accessToken) => new HubConnectionBuilder()
+        .WithUrl(new Uri(Factory.Server.BaseAddress, "/hubs/notifications"), options =>
+        {
+            options.AccessTokenProvider = () => Task.FromResult<string?>(accessToken);
+            options.HttpMessageHandlerFactory = _ => Factory.Server.CreateHandler();
+            options.Transports = HttpTransportType.WebSockets;
+            options.WebSocketFactory = (context, cancellationToken) =>
+            {
+                var separator = string.IsNullOrEmpty(context.Uri.Query) ? "?" : "&";
+                var uri = new Uri($"{context.Uri}{separator}access_token={Uri.EscapeDataString(accessToken)}");
+                return new ValueTask<System.Net.WebSockets.WebSocket>(Factory.Server.CreateWebSocketClient().ConnectAsync(uri, cancellationToken));
+            };
         })
         .Build();
 
@@ -178,6 +197,94 @@ public sealed class CollaborationTests : IntegrationTestBase
         var act = () => hub.StartAsync();
 
         await act.Should().ThrowAsync<HttpRequestException>();
+    }
+
+    [SkippableFact]
+    public async Task A_removed_member_stops_receiving_live_updates()
+    {
+        SkipWhenPostgresIsUnavailable();
+        var linaAuth = await LoginAsync(Lina);
+        var davidAuth = await LoginAsync(David);
+        using var sara = await ClientForAsync(Sara);
+        using var david = CreateClient(davidAuth.AccessToken);
+        var workspace = await DemoWorkspaceAsync(sara);
+        var web = await ProjectAsync(sara, workspace.Id, "WEB");
+        var board = await BoardAsync(sara, workspace.Id, web.Id);
+        var linaId = linaAuth.User.Id;
+
+        await using var linaHub = CreateHub(linaAuth.AccessToken);
+        var linaEvents = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var removed = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        linaHub.On<JsonElement>("boardChanged", _ => linaEvents.Enqueue("boardChanged"));
+        linaHub.On<JsonElement>("projectChanged", _ => linaEvents.Enqueue("projectChanged"));
+        linaHub.On<JsonElement>("membershipChanged", e => removed.TrySetResult(e));
+        await linaHub.StartAsync();
+        await linaHub.InvokeAsync("JoinWorkspace", workspace.Id);
+        await linaHub.InvokeAsync("JoinProject", workspace.Id, web.Id);
+
+        await using var davidHub = CreateHub(davidAuth.AccessToken);
+        var davidSaw = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        davidHub.On<JsonElement>("boardChanged", e => davidSaw.TrySetResult(e));
+        await davidHub.StartAsync();
+        await davidHub.InvokeAsync("JoinProject", workspace.Id, web.Id);
+
+        (await sara.DeleteAsync($"/api/workspaces/{workspace.Id}/members/{linaId}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await removed.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await Task.Delay(300);
+        linaEvents.Clear();
+
+        (await MoveAsync(david, workspace.Id, board.Columns[0].Tasks[0], board.Columns[1].Id, 0)).EnsureSuccessStatusCode();
+        await davidSaw.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await Task.Delay(1000);
+
+        linaEvents.Should().BeEmpty("a removed member must not keep receiving the project's live updates");
+        var rejoin = () => linaHub.InvokeAsync("JoinProject", workspace.Id, web.Id);
+        await rejoin.Should().ThrowAsync<HubException>();
+    }
+
+    [SkippableFact]
+    public async Task Signing_out_everywhere_closes_open_hub_connections()
+    {
+        SkipWhenPostgresIsUnavailable();
+        var auth = await LoginAsync(David);
+        using var david = CreateClient(auth.AccessToken);
+
+        await using var hub = CreateWebSocketHub(auth.AccessToken);
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        hub.Closed += _ =>
+        {
+            closed.TrySetResult();
+            return Task.CompletedTask;
+        };
+        await hub.StartAsync();
+
+        (await david.PostAsync("/api/auth/logout-all", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        hub.State.Should().Be(HubConnectionState.Disconnected);
+    }
+
+    [SkippableFact]
+    public async Task Hub_calls_are_refused_once_the_session_was_ended_elsewhere()
+    {
+        SkipWhenPostgresIsUnavailable();
+        var auth = await LoginAsync(David);
+        using var david = CreateClient(auth.AccessToken);
+        var workspace = await DemoWorkspaceAsync(david);
+
+        await using var hub = CreateWebSocketHub(auth.AccessToken);
+        await hub.StartAsync();
+        await hub.InvokeAsync("JoinWorkspace", workspace.Id);
+
+        // As if another API instance had rotated the stamp: no event reaches this instance.
+        await Factory.DbAsync(db => db.Users.Where(u => u.Id == auth.User.Id)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, "rotated-elsewhere")));
+        await using (var scope = Factory.Services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<TaskFlow.Application.Caching.ICacheBase>().RemoveAsync(TaskFlow.Application.Caching.CacheKeys.UserStamp(auth.User.Id));
+
+        var act = () => hub.InvokeAsync("JoinWorkspace", workspace.Id);
+
+        await act.Should().ThrowAsync<Exception>();
     }
 }
 
