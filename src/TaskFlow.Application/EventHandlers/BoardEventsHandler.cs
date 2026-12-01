@@ -1,6 +1,9 @@
+using Microsoft.EntityFrameworkCore;
 using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Caching;
+using TaskFlow.Domain.Enums;
 using TaskFlow.Domain.Events;
+using TaskFlow.Domain.Security;
 using TaskFlow.SharedKernel.Mediator;
 
 namespace TaskFlow.Application.EventHandlers;
@@ -25,11 +28,13 @@ internal sealed class BoardEventsHandler :
 
     private readonly ICacheBase _cache;
     private readonly IRealtimeNotifier _realtime;
+    private readonly IAppDbContext _db;
 
-    public BoardEventsHandler(ICacheBase cache, IRealtimeNotifier realtime)
+    public BoardEventsHandler(ICacheBase cache, IRealtimeNotifier realtime, IAppDbContext db)
     {
         _cache = cache;
         _realtime = realtime;
+        _db = db;
     }
 
     public Task Handle(TaskCreatedEvent e, CancellationToken cancellationToken) =>
@@ -56,7 +61,47 @@ internal sealed class BoardEventsHandler :
     public async Task Handle(ProjectChangedEvent e, CancellationToken cancellationToken)
     {
         await _cache.RemoveAsync(CacheKeys.Board(e.WorkspaceId, e.ProjectId), cancellationToken);
-        await _realtime.ToWorkspaceAsync(e.WorkspaceId, ProjectChanged, new { e.WorkspaceId, e.ProjectId }, cancellationToken);
+        var payload = new { e.WorkspaceId, e.ProjectId };
+
+        var visibility = await _db.Projects.AsNoTracking()
+            .Where(p => p.Id == e.ProjectId && p.WorkspaceId == e.WorkspaceId)
+            .Select(p => (ProjectVisibility?)p.Visibility)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (visibility is null)
+            return;
+
+        if (visibility == ProjectVisibility.Workspace)
+        {
+            await _realtime.ToWorkspaceAsync(e.WorkspaceId, ProjectChanged, payload, cancellationToken);
+            return;
+        }
+
+        // A private project's existence is itself private: only people with access hear about it.
+        // Access is worked out from the database rather than the access cache, which may still hold
+        // entries from before a visibility change.
+        var members = await _db.WorkspaceMembers.AsNoTracking()
+            .Where(m => m.WorkspaceId == e.WorkspaceId)
+            .Select(m => new { m.UserId, m.Role })
+            .ToListAsync(cancellationToken);
+        var direct = await _db.ProjectMembers.AsNoTracking()
+            .Where(m => m.ProjectId == e.ProjectId)
+            .ToDictionaryAsync(m => m.UserId, m => m.Role, cancellationToken);
+        var teamRoles = (await (
+                from grant in _db.ProjectTeams.AsNoTracking()
+                where grant.ProjectId == e.ProjectId
+                join member in _db.TeamMembers.AsNoTracking() on grant.TeamId equals member.TeamId
+                select new { member.UserId, grant.Role })
+            .ToListAsync(cancellationToken))
+            .ToLookup(x => x.UserId, x => x.Role);
+
+        var recipients = members
+            .Where(m => ProjectAccessEvaluator.Evaluate(
+                m.Role, visibility.Value, direct.TryGetValue(m.UserId, out var role) ? role : (ProjectRole?)null, teamRoles[m.UserId].ToList()) is not null)
+            .Select(m => m.UserId)
+            .ToList();
+
+        if (recipients.Count > 0)
+            await _realtime.ToUsersAsync(recipients, ProjectChanged, payload, cancellationToken);
     }
 
     public async Task Handle(LabelsChangedEvent e, CancellationToken cancellationToken)

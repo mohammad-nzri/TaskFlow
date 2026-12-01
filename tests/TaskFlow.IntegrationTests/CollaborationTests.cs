@@ -243,6 +243,36 @@ public sealed class CollaborationTests : IntegrationTestBase
     }
 
     [SkippableFact]
+    public async Task Changes_to_a_private_project_reach_only_people_who_can_see_it()
+    {
+        SkipWhenPostgresIsUnavailable();
+        var linaAuth = await LoginAsync(Lina);
+        var saraAuth = await LoginAsync(Sara);
+        using var sara = CreateClient(saraAuth.AccessToken);
+        var workspace = await DemoWorkspaceAsync(sara);
+        var hidden = await ReadAsync<ProjectResult>(await sara.PostAsJsonAsync($"/api/workspaces/{workspace.Id}/projects",
+            new { name = "Board Pack", key = "BRD", visibility = "Private" }));
+
+        await using var linaHub = CreateHub(linaAuth.AccessToken);
+        var linaEvents = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        linaHub.On<JsonElement>("projectChanged", e => linaEvents.Enqueue(e.GetRawText()));
+        await linaHub.StartAsync();
+        await linaHub.InvokeAsync("JoinWorkspace", workspace.Id);
+
+        await using var saraHub = CreateHub(saraAuth.AccessToken);
+        var saraSaw = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        saraHub.On<JsonElement>("projectChanged", e => saraSaw.TrySetResult(e));
+        await saraHub.StartAsync();
+        await saraHub.InvokeAsync("JoinWorkspace", workspace.Id);
+
+        (await sara.PostAsync($"/api/workspaces/{workspace.Id}/projects/{hidden.Id}/archive", null)).EnsureSuccessStatusCode();
+        await saraSaw.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await Task.Delay(1000);
+
+        linaEvents.Should().BeEmpty("a member who cannot see a private project must not learn that it changed");
+    }
+
+    [SkippableFact]
     public async Task Signing_out_everywhere_closes_open_hub_connections()
     {
         SkipWhenPostgresIsUnavailable();
