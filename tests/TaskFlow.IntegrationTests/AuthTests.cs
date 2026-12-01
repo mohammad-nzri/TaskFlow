@@ -76,7 +76,24 @@ public sealed class AuthTests : IntegrationTestBase
         var response = await client.PostAsJsonAsync("/api/auth/login", new { email = Lina, password = ApiFactory.DemoPassword });
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        (await ProblemCodeAsync(response)).Should().Be("account_locked");
+        (await ProblemCodeAsync(response)).Should().Be("invalid_credentials");
+    }
+
+    [SkippableFact]
+    public async Task A_locked_account_looks_the_same_as_an_unknown_one()
+    {
+        SkipWhenPostgresIsUnavailable();
+        using var client = CreateClient();
+
+        for (var i = 0; i < 5; i++)
+            await client.PostAsJsonAsync("/api/auth/login", new { email = Lina, password = "wrong-password" });
+
+        var locked = await client.PostAsJsonAsync("/api/auth/login", new { email = Lina, password = "wrong-password" });
+        var unknown = await client.PostAsJsonAsync("/api/auth/login", new { email = "nobody@example.com", password = "wrong-password" });
+
+        locked.StatusCode.Should().Be(unknown.StatusCode);
+        (await locked.Content.ReadAsStringAsync()).Should().NotContain("lock", "the response must not reveal that the account exists");
+        (await ProblemCodeAsync(locked)).Should().Be(await ProblemCodeAsync(unknown));
     }
 
     [SkippableFact]

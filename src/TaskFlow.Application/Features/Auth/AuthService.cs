@@ -28,7 +28,9 @@ public interface IAuthService
 
 internal sealed class AuthService : IAuthService
 {
-    private const string InvalidCredentials = "The email or password is incorrect.";
+    // One message for unknown emails, wrong passwords and locked accounts, so a response never tells
+    // whether an account exists.
+    private const string InvalidCredentials = "Sign-in failed. Check your email and password, or try again later.";
 
     private readonly IAppDbContext _db;
     private readonly IPasswordHasher _hasher;
@@ -110,10 +112,13 @@ internal sealed class AuthService : IAuthService
             throw new AuthenticationFailedException("invalid_credentials", InvalidCredentials);
         }
 
-        if (user.IsLockedOut(now))
-            throw new AuthenticationFailedException("account_locked", "Too many failed attempts. Try again later.");
+        // The hash is checked even for a locked account: same work, same answer as any other failure.
+        var passwordMatches = _hasher.Verify(request.Password, user.PasswordHash);
 
-        if (!_hasher.Verify(request.Password, user.PasswordHash))
+        if (user.IsLockedOut(now))
+            throw new AuthenticationFailedException("invalid_credentials", InvalidCredentials);
+
+        if (!passwordMatches)
         {
             user.RecordFailedLogin(now, _options.MaxFailedLogins, TimeSpan.FromMinutes(_options.LockoutMinutes));
             await _db.SaveChangesAsync(cancellationToken);

@@ -408,7 +408,7 @@ Errors are RFC 7807 problem details with a stable `code` and the request's `trac
 | Status | Codes |
 | --- | --- |
 | 400 | `validation_failed` (with `errors` per field), `bad_request` |
-| 401 | `unauthorized`, `invalid_credentials`, `invalid_refresh_token`, `account_locked` |
+| 401 | `unauthorized`, `invalid_credentials`, `invalid_refresh_token`, `account_disabled` |
 | 403 | `forbidden` |
 | 404 | `not_found` (also for resources in workspaces the caller does not belong to) |
 | 409 | `concurrency_conflict`, `last_owner`, `last_manager`, `column_not_empty`, `email_taken`, `already_member`... |
