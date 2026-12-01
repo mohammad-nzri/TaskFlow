@@ -31,6 +31,7 @@ public sealed class InfrastructureStartup : IStartupApplication
         services.Configure<RedisOptions>(configuration.GetSection(RedisOptions.SectionName));
         services.AddOptions<JwtOptions>()
             .Bind(configuration.GetSection(JwtOptions.SectionName))
+            .PostConfigure(o => o.ApplyGeneratedKeyIfMissing())
             .Validate(o => o.SigningKey.Length >= 32, "Jwt:SigningKey must be at least 32 characters long.")
             .ValidateOnStart();
 

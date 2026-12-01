@@ -103,3 +103,39 @@ public class IdentityTests
         new BCryptPasswordHasher(4).NeedsRehash(weak).Should().BeFalse();
     }
 }
+
+public class DevelopmentSigningKeyTests
+{
+    [Fact]
+    public void A_missing_key_is_generated_when_allowed_and_stays_the_same_for_the_process()
+    {
+        var first = new JwtOptions { GenerateKeyIfMissing = true };
+        var second = new JwtOptions { GenerateKeyIfMissing = true };
+
+        first.ApplyGeneratedKeyIfMissing();
+        second.ApplyGeneratedKeyIfMissing();
+
+        first.SigningKey.Length.Should().BeGreaterThanOrEqualTo(32);
+        second.SigningKey.Should().Be(first.SigningKey);
+    }
+
+    [Fact]
+    public void A_configured_key_is_never_replaced()
+    {
+        var options = new JwtOptions { GenerateKeyIfMissing = true, SigningKey = "configured-signing-key-0123456789abcdef" };
+
+        options.ApplyGeneratedKeyIfMissing();
+
+        options.SigningKey.Should().Be("configured-signing-key-0123456789abcdef");
+    }
+
+    [Fact]
+    public void Without_permission_a_missing_key_stays_missing_so_start_up_fails()
+    {
+        var options = new JwtOptions();
+
+        options.ApplyGeneratedKeyIfMissing();
+
+        options.SigningKey.Should().BeEmpty();
+    }
+}
