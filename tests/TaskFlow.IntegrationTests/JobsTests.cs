@@ -37,6 +37,38 @@ public sealed class JobsTests : IntegrationTestBase
     }
 
     [SkippableFact]
+    public async Task A_reminder_run_that_fails_to_save_leaves_the_tasks_unmarked()
+    {
+        SkipWhenPostgresIsUnavailable();
+        using var _ = await ClientForAsync(Sara);
+
+        await Factory.DbAsync(async db =>
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE FUNCTION fail_notification_insert() RETURNS trigger LANGUAGE plpgsql AS
+                $$ BEGIN RAISE EXCEPTION 'simulated failure'; END $$;
+                CREATE TRIGGER fail_notification_insert BEFORE INSERT ON notifications
+                FOR EACH ROW EXECUTE FUNCTION fail_notification_insert();
+                """);
+            return 0;
+        });
+
+        var failed = () => RunAsync(sp => sp.GetRequiredService<DueDateReminderJob>().RunAsync());
+        await failed.Should().ThrowAsync<Exception>();
+
+        await Factory.DbAsync(async db =>
+        {
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_notification_insert ON notifications; DROP FUNCTION fail_notification_insert();");
+            return 0;
+        });
+
+        var retried = await RunAsync(sp => sp.GetRequiredService<DueDateReminderJob>().RunAsync());
+
+        retried.Should().BeGreaterThan(0, "reminders that were never stored must go out on the next run");
+        (await Factory.DbAsync(db => db.Notifications.CountAsync(n => n.Type == NotificationType.TaskDueSoon))).Should().Be(retried);
+    }
+
+    [SkippableFact]
     public async Task Parallel_reminder_runs_do_not_send_duplicates()
     {
         SkipWhenPostgresIsUnavailable();
