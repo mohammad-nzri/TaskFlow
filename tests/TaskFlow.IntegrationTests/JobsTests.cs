@@ -137,6 +137,23 @@ public sealed class JobsTests : IntegrationTestBase
     }
 
     [SkippableFact]
+    public async Task Parallel_daily_digest_runs_send_one_digest_per_user_and_workspace()
+    {
+        SkipWhenPostgresIsUnavailable();
+        using var _ = await ClientForAsync(Sara);
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => RunAsync(sp => sp.GetRequiredService<DailyDigestJob>().RunAsync())));
+
+        var counts = await Factory.DbAsync(db => db.Notifications
+            .Where(n => n.Type == NotificationType.DailyDigest)
+            .GroupBy(n => new { n.UserId, n.WorkspaceId })
+            .Select(g => g.Count())
+            .ToListAsync());
+        counts.Should().NotBeEmpty().And.OnlyContain(count => count == 1);
+        results.Sum().Should().Be(counts.Count);
+    }
+
+    [SkippableFact]
     public async Task Cleanup_removes_expired_idempotency_records_and_old_read_notifications()
     {
         SkipWhenPostgresIsUnavailable();

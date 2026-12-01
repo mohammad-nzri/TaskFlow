@@ -74,6 +74,12 @@ public interface IAppDbContext
     Task LockWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Inside a transaction, takes a named lock that is held until the transaction ends, so work that
+    /// must not run twice at the same time (such as a job on two servers) runs one at a time.
+    /// </summary>
+    Task LockNamedAsync(string name, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Atomically reserves the next task number of a project.
     /// </summary>
     Task<int> NextTaskNumberAsync(Guid projectId, CancellationToken cancellationToken = default);

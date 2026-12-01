@@ -134,6 +134,16 @@ public sealed class AppDbContext : DbContext, IAppDbContext
             .ToListAsync(cancellationToken);
     }
 
+    public async Task LockNamedAsync(string name, CancellationToken cancellationToken = default)
+    {
+        if (!Database.IsRelational())
+            return;
+
+        await Database
+            .SqlQuery<int>($"SELECT 1 AS \"Value\" FROM (SELECT pg_advisory_xact_lock(hashtext({name}))) AS l")
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task LockWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken = default)
     {
         if (!Database.IsRelational())
