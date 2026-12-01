@@ -213,13 +213,27 @@ internal sealed class ProjectService : IProjectService
         if (await _access.GetWorkspaceRoleAsync(workspaceId, userId, cancellationToken) is null)
             throw new DomainException("not_a_member", "Only workspace members can be added to a project.");
 
-        var member = await _db.ProjectMembers.FirstOrDefaultAsync(m => m.ProjectId == projectId && m.UserId == userId, cancellationToken);
-        if (member is null)
-            _db.ProjectMembers.Add(new ProjectMember(workspaceId, projectId, userId, request.Role));
-        else
-            member.ChangeRole(request.Role);
+        await _db.InTransactionAsync(async ct =>
+        {
+            // The manager count is checked under the project lock, so two parallel demotions cannot
+            // both pass and leave the project without a manager.
+            await _db.LockBoardAsync(projectId, ct);
+            var member = await _db.ProjectMembers.FirstOrDefaultAsync(m => m.ProjectId == projectId && m.UserId == userId, ct);
+            if (member is null)
+            {
+                _db.ProjectMembers.Add(new ProjectMember(workspaceId, projectId, userId, request.Role));
+            }
+            else
+            {
+                if (member.Role == ProjectRole.Manager && request.Role != ProjectRole.Manager)
+                    await EnsureAnotherManagerAsync(projectId, ct);
+                member.ChangeRole(request.Role);
+            }
 
-        await _db.SaveChangesAsync(cancellationToken);
+            await _db.SaveChangesAsync(ct);
+            return true;
+        }, cancellationToken);
+
         await _mediator.Publish(new ProjectAccessChangedEvent(workspaceId, projectId), cancellationToken);
         return await LoadAccessAsync(projectId, cancellationToken);
     }
@@ -228,18 +242,20 @@ internal sealed class ProjectService : IProjectService
     {
         await _access.DemandProjectAsync(workspaceId, projectId, ProjectPermissions.Manage, cancellationToken);
 
-        var member = await _db.ProjectMembers.FirstOrDefaultAsync(m => m.ProjectId == projectId && m.UserId == userId, cancellationToken)
-            ?? throw new NotFoundException("Project member", userId);
-
-        if (member.Role == ProjectRole.Manager)
+        await _db.InTransactionAsync(async ct =>
         {
-            var managers = await _db.ProjectMembers.CountAsync(m => m.ProjectId == projectId && m.Role == ProjectRole.Manager, cancellationToken);
-            if (managers <= 1)
-                throw new ConflictException("last_manager", "A project must keep at least one manager.");
-        }
+            await _db.LockBoardAsync(projectId, ct);
+            var member = await _db.ProjectMembers.FirstOrDefaultAsync(m => m.ProjectId == projectId && m.UserId == userId, ct)
+                ?? throw new NotFoundException("Project member", userId);
 
-        _db.ProjectMembers.Remove(member);
-        await _db.SaveChangesAsync(cancellationToken);
+            if (member.Role == ProjectRole.Manager)
+                await EnsureAnotherManagerAsync(projectId, ct);
+
+            _db.ProjectMembers.Remove(member);
+            await _db.SaveChangesAsync(ct);
+            return true;
+        }, cancellationToken);
+
         await _mediator.Publish(new ProjectAccessChangedEvent(workspaceId, projectId), cancellationToken);
         return await LoadAccessAsync(projectId, cancellationToken);
     }
@@ -385,4 +401,11 @@ internal sealed class ProjectService : IProjectService
 
     private static ProjectDto ToDto(Project p, ProjectRole role, int open, int total) =>
         new(p.Id, p.WorkspaceId, p.Name, p.Key, p.Description, p.Color, p.Visibility, p.IsArchived, role, open, total, p.CreatedAt);
+
+    private async Task EnsureAnotherManagerAsync(Guid projectId, CancellationToken cancellationToken)
+    {
+        var managers = await _db.ProjectMembers.CountAsync(m => m.ProjectId == projectId && m.Role == ProjectRole.Manager, cancellationToken);
+        if (managers <= 1)
+            throw new ConflictException("last_manager", "A project must keep at least one manager.");
+    }
 }

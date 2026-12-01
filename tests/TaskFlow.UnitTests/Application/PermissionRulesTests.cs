@@ -114,4 +114,35 @@ public sealed class PermissionRulesTests : IAsyncLifetime
 
         (await act.Should().ThrowAsync<DomainException>()).Which.Code.Should().Be("invalid_assignee");
     }
+
+    [Fact]
+    public async Task The_last_project_manager_cannot_be_demoted()
+    {
+        await AddProjectMemberAsync(_member, ProjectRole.Manager);
+
+        var act = () => _app.AsAsync(_owner, sp => sp.GetRequiredService<IProjectService>()
+            .SetMemberAsync(_workspace.Id, _web.Id, _member.Id, new SetProjectMemberRequest(ProjectRole.Editor)));
+
+        (await act.Should().ThrowAsync<ConflictException>()).Which.Code.Should().Be("last_manager");
+    }
+
+    [Fact]
+    public async Task A_manager_can_be_demoted_while_another_one_remains()
+    {
+        await AddProjectMemberAsync(_member, ProjectRole.Manager);
+        await AddProjectMemberAsync(_other, ProjectRole.Manager);
+
+        var access = await _app.AsAsync(_owner, sp => sp.GetRequiredService<IProjectService>()
+            .SetMemberAsync(_workspace.Id, _web.Id, _member.Id, new SetProjectMemberRequest(ProjectRole.Editor)));
+
+        access.Should().NotBeNull();
+        (await _app.DbAsync(db => Task.FromResult(db.ProjectMembers.Single(m => m.ProjectId == _web.Id && m.UserId == _member.Id).Role)))
+            .Should().Be(ProjectRole.Editor);
+    }
+
+    private Task AddProjectMemberAsync(User user, ProjectRole role) => _app.DbAsync(async db =>
+    {
+        db.ProjectMembers.Add(new ProjectMember(_workspace.Id, _web.Id, user.Id, role));
+        await db.SaveChangesAsync();
+    });
 }
