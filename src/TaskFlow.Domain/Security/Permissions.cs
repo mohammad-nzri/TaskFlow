@@ -42,9 +42,13 @@ public static class RolePermissions
         [WorkspaceRole.Member] = [WorkspacePermissions.Read, WorkspacePermissions.CreateProjects],
         [WorkspaceRole.Admin] =
         [
-            WorkspacePermissions.Read, WorkspacePermissions.Manage, WorkspacePermissions.ManageMembers,
-            WorkspacePermissions.ManageTeams, WorkspacePermissions.ManageLabels,
-            WorkspacePermissions.CreateProjects, WorkspacePermissions.ReadAudit
+            WorkspacePermissions.Read,
+            WorkspacePermissions.Manage,
+            WorkspacePermissions.ManageMembers,
+            WorkspacePermissions.ManageTeams,
+            WorkspacePermissions.ManageLabels,
+            WorkspacePermissions.CreateProjects,
+            WorkspacePermissions.ReadAudit
         ],
         [WorkspaceRole.Owner] = [.. WorkspacePermissions.All]
     };
