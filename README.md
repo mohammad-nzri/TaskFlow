@@ -23,7 +23,7 @@ dotnet run --project src/TaskFlow.API --launch-profile http
 ```
 
 Open http://localhost:5100 and sign in as `sara@taskflow.local` / `Demo123!` (more accounts under
-[Demo accounts](#demo-accounts-development-and-compose)); Swagger is at http://localhost:5100/swagger.
+[Demo accounts](#demo-accounts-development-only)); Swagger is at http://localhost:5100/swagger.
 The database, schema and demo data are created on the first start. Redis is optional. See
 [Getting started](#getting-started) for Docker Compose and HTTPS.
 
@@ -200,8 +200,9 @@ docker compose up --build
 | http://localhost:8080/hangfire | Jobs dashboard (system admins, see below) |
 | http://localhost:8080/health/ready | Readiness (PostgreSQL, Redis) |
 
-Compose starts PostgreSQL 16 and Redis 7, waits until both are healthy, then starts the API with demo
-data. There are no default secrets: `POSTGRES_PASSWORD`, `JWT_SIGNING_KEY` (at least 32 characters, e.g.
+Compose starts PostgreSQL 16 and Redis 7, waits until both are healthy, then starts the API in the
+`Production` environment. It creates no demo data: the only account is the system administrator from
+`ADMIN_EMAIL` / `ADMIN_PASSWORD` (see [Production admin](#production-admin)). There are no default secrets: `POSTGRES_PASSWORD`, `JWT_SIGNING_KEY` (at least 32 characters, e.g.
 `openssl rand -base64 48`) and `ADMIN_PASSWORD` must be set in `.env` or the shell, otherwise Compose
 stops with an error naming the missing value. PostgreSQL and Redis are published on `127.0.0.1` only;
 only the API listens on the network.
@@ -236,7 +237,10 @@ dotnet dev-certs https --trust
 dotnet run --project src/TaskFlow.API --launch-profile https
 ```
 
-### Demo accounts (Development and Compose)
+### Demo accounts (Development only)
+
+These accounts are created only by `dotnet run` in the `Development` environment (or by the test
+suite), on an empty database.
 
 | User | Email | Password | Role in *Northwind Studio* |
 | --- | --- | --- | --- |
@@ -248,8 +252,19 @@ dotnet run --project src/TaskFlow.API --launch-profile https
 
 Demo data has two projects: *Website Redesign* (`WEB`, visible to the workspace) and *Mobile App*
 (`MOB`, private, granted to the Engineering team), with labels, checklists, comments and activity.
-Seeding only runs against an empty database. The demo passwords above are public: use them for a
-local demo only and never seed sample data on a server that is reachable by others.
+Seeding only runs against an empty database. The demo passwords above are public, so the
+`Production` environment refuses to start when `Seed:SampleData` is `true`; Docker Compose does not
+create them either.
+
+### Production admin
+
+In `Production` the only seeded account is the system administrator from `Seed:AdminEmail` and
+`Seed:AdminPassword` (`ADMIN_EMAIL` / `ADMIN_PASSWORD` with Compose), created once on an empty
+database. The application refuses to start when that password is shorter than 12 characters or is one
+of the demo passwords above. Leave `Seed:AdminEmail` empty to create no account at all. Change the
+password after the first sign-in and remove it from the environment; it is not read again once users
+exist. `ProductionSeedingTests` checks that a `Production` start creates no demo users and that the
+demo passwords do not sign in.
 
 ## Configuration
 
@@ -286,8 +301,8 @@ All values can be set in `appsettings.json`, user secrets or environment variabl
 | `Retention:AuditLogDays` | `365` | Cleanup job |
 | `Retention:IdempotencyHours` | `24` | Cleanup job |
 | `Retention:ExpiredTokenDays` | `7` | Cleanup job |
-| `Seed:SampleData` | `false` | Demo workspace, users and projects |
-| `Seed:AdminEmail` / `Seed:AdminPassword` | *(empty)* | Creates the first system admin |
+| `Seed:SampleData` | `false` | Demo workspace, users and projects; `true` in Development, refused in Production |
+| `Seed:AdminEmail` / `Seed:AdminPassword` | *(empty)* | Creates the first system admin; in Production the password needs 12+ characters and cannot be a demo password |
 | `RateLimiting:AuthPermitLimit` | `20` | Sign-in, registration and refresh per IP per minute |
 | `RateLimiting:ApiTokensPerMinute` | `300` | Everything else, per user (or per IP when anonymous) |
 | `Cors:AllowedOrigins` | `[]` | Only needed for clients on another origin |
@@ -564,8 +579,9 @@ Before a real deployment:
 - The jobs dashboard relies on its SameSite=Strict cookie against cross-site requests; Hangfire's own
   pages have no antiforgery token.
 - `TaskFlow.Application` references EF Core (relational) for queries, so it is not persistence-agnostic.
-- The Docker image, the Compose file and the GitHub Actions workflow have not been run as part of this
-  repository's local checks; the same build and test commands were run directly.
+- The GitHub Actions workflow (format check, build, unit and integration tests, Docker image build)
+  runs on pushes to `main` and on pull requests, and passes. `docker compose up` has not been tried end to end on the author's
+  machine.
 
 ## License
 

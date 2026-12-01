@@ -48,7 +48,6 @@ services:
       ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=taskflow;Username=taskflow;Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD (see .env.example)}
       ConnectionStrings__Redis: redis:6379
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY to a random value of at least 32 characters (see .env.example)}
-      Seed__SampleData: ${SEED_SAMPLE_DATA:-true}
       Seed__AdminEmail: ${ADMIN_EMAIL:-admin@taskflow.local}
       Seed__AdminPassword: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD (see .env.example)}
       Swagger__Enabled: ${SWAGGER_ENABLED:-true}
