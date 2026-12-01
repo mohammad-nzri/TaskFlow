@@ -1,4 +1,6 @@
 using System.Text.Json;
+using FluentValidation;
+using FluentValidation.Results;
 using Microsoft.EntityFrameworkCore;
 using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Security;
@@ -50,6 +52,8 @@ internal sealed class AuditService : IAuditService
     {
         await _access.DemandWorkspaceAsync(workspaceId, WorkspacePermissions.ReadAudit, cancellationToken);
 
+        if (query.Page > PageLimits.MaxPage)
+            throw new ValidationException([new ValidationFailure("page", $"Page must be at most {PageLimits.MaxPage}.")]);
         var page = Math.Max(1, query.Page);
         var pageSize = Math.Clamp(query.PageSize, 1, 200);
 

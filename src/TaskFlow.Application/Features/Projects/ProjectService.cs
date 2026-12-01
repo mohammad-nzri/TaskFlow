@@ -1,4 +1,5 @@
 using FluentValidation;
+using FluentValidation.Results;
 using Microsoft.EntityFrameworkCore;
 using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Common;
@@ -88,6 +89,8 @@ internal sealed class ProjectService : IProjectService
     {
         await _access.DemandMemberAsync(workspaceId, cancellationToken);
         var userId = _currentUser.RequireUserId();
+        if (query.Page > PageLimits.MaxPage)
+            throw new ValidationException([new ValidationFailure("page", $"Page must be at most {PageLimits.MaxPage}.")]);
         var page = Math.Max(1, query.Page);
         var pageSize = Math.Clamp(query.PageSize, 1, 100);
 

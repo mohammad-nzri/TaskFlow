@@ -1,6 +1,7 @@
 using FluentValidation;
 using TaskFlow.Application.Features.Tasks.Commands;
 using TaskFlow.Application.Features.Tasks.Queries;
+using TaskFlow.SharedKernel.Paging;
 
 namespace TaskFlow.Application.Features.Tasks;
 
@@ -58,7 +59,7 @@ public sealed class SearchTasksQueryValidator : AbstractValidator<SearchTasksQue
 {
     public SearchTasksQueryValidator()
     {
-        RuleFor(x => x.Page).GreaterThanOrEqualTo(1);
+        RuleFor(x => x.Page).InclusiveBetween(1, PageLimits.MaxPage);
         RuleFor(x => x.PageSize).InclusiveBetween(1, 100);
         RuleFor(x => x.Search).MaximumLength(200);
         RuleFor(x => x.SortBy).IsInEnum();

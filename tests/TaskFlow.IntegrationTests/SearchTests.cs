@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using TaskFlow.IntegrationTests.Infrastructure;
 
 namespace TaskFlow.IntegrationTests;
@@ -151,5 +152,35 @@ public sealed class SearchTests : IntegrationTestBase
 
         response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         (await ProblemCodeAsync(response)).Should().Be("invalid_cursor");
+    }
+
+    [SkippableTheory]
+    [InlineData("tasks")]
+    [InlineData("projects")]
+    [InlineData("audit-logs")]
+    public async Task Absurd_page_numbers_are_rejected_instead_of_crashing(string resource)
+    {
+        SkipWhenPostgresIsUnavailable();
+        using var sara = await ClientForAsync(Sara);
+        var workspace = await DemoWorkspaceAsync(sara);
+
+        var response = await sara.GetAsync($"/api/workspaces/{workspace.Id}/{resource}?page={int.MaxValue}&pageSize=50");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [SkippableFact]
+    public async Task A_move_without_a_version_is_a_validation_error()
+    {
+        SkipWhenPostgresIsUnavailable();
+        using var sara = await ClientForAsync(Sara);
+        var workspace = await DemoWorkspaceAsync(sara);
+        var web = await ProjectAsync(sara, workspace.Id, "WEB");
+        var board = await BoardAsync(sara, workspace.Id, web.Id);
+        var card = board.Columns[0].Tasks[0];
+
+        var response = await sara.PostAsJsonAsync($"/api/workspaces/{workspace.Id}/tasks/{card.Id}/move", new { columnId = board.Columns[1].Id, index = 0 });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 }
