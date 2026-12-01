@@ -208,6 +208,56 @@ public sealed class WorkspaceAccessTests : IntegrationTestBase
         var search = await GetAsync<PagedResult<TaskSummaryResult>>(client, $"/api/workspaces/{own.Id}/tasks");
         search.TotalCount.Should().Be(0);
     }
+
+    [SkippableFact]
+    public async Task Owners_stepping_down_at_the_same_time_leave_one_owner()
+    {
+        SkipWhenPostgresIsUnavailable();
+        using var alex = await ClientForAsync(ApiFactory.AdminEmail);
+        using var sara = await ClientForAsync(Sara);
+        var workspace = await DemoWorkspaceAsync(alex);
+        var alexId = await UserIdAsync(alex, workspace.Id, ApiFactory.AdminEmail);
+        var saraId = await UserIdAsync(alex, workspace.Id, Sara);
+        var clients = new Dictionary<Guid, HttpClient> { [alexId] = alex, [saraId] = sara };
+
+        for (var round = 0; round < 8; round++)
+        {
+            var owner = await OwnerAsync();
+            var other = owner == alexId ? saraId : alexId;
+            (await clients[owner].PutAsJsonAsync($"/api/workspaces/{workspace.Id}/members/{other}", new { role = "Owner" }))
+                .StatusCode.Should().Be(HttpStatusCode.OK);
+
+            var demotions = await Task.WhenAll(
+                alex.PutAsJsonAsync($"/api/workspaces/{workspace.Id}/members/{alexId}", new { role = "Admin" }),
+                sara.PutAsJsonAsync($"/api/workspaces/{workspace.Id}/members/{saraId}", new { role = "Admin" }));
+
+            demotions.Count(r => r.StatusCode == HttpStatusCode.OK).Should().Be(1, "only one of the two owners may step down");
+            await OwnerAsync();
+        }
+
+        var lastOwner = await OwnerAsync();
+        var second = lastOwner == alexId ? saraId : alexId;
+        (await clients[lastOwner].PutAsJsonAsync($"/api/workspaces/{workspace.Id}/members/{second}", new { role = "Owner" }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var leaving = await Task.WhenAll(
+            alex.DeleteAsync($"/api/workspaces/{workspace.Id}/members/{alexId}"),
+            sara.DeleteAsync($"/api/workspaces/{workspace.Id}/members/{saraId}"));
+
+        leaving.Count(r => r.StatusCode == HttpStatusCode.NoContent).Should().Be(1, "the last owner cannot leave");
+        using var david = await ClientForAsync(David);
+        var members = await GetAsync<List<MemberResult>>(david, $"/api/workspaces/{workspace.Id}/members");
+        members.Count(m => m.Role == "Owner").Should().Be(1);
+
+        async Task<Guid> OwnerAsync()
+        {
+            using var reader = await ClientForAsync(David);
+            var current = await GetAsync<List<MemberResult>>(reader, $"/api/workspaces/{workspace.Id}/members");
+            var owners = current.Where(m => m.Role == "Owner").ToList();
+            owners.Should().ContainSingle("a workspace keeps exactly one owner here");
+            return owners[0].User.Id;
+        }
+    }
 }
 
 public sealed record TeamResult(Guid Id, string Name);

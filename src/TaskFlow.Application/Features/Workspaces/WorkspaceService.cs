@@ -166,28 +166,37 @@ internal sealed class WorkspaceService : IWorkspaceService
     public async Task<MemberDto> ChangeRoleAsync(Guid workspaceId, Guid userId, ChangeMemberRoleRequest request, CancellationToken cancellationToken = default)
     {
         await _roleValidator.EnsureValidAsync(request, cancellationToken);
-        var actorRole = await _access.DemandMemberAsync(workspaceId, cancellationToken);
+        await _access.DemandMemberAsync(workspaceId, cancellationToken);
         var actorId = _currentUser.RequireUserId();
 
-        var member = await _db.WorkspaceMembers.Include(m => m.User)
-            .FirstOrDefaultAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId, cancellationToken)
-            ?? throw new NotFoundException("Member", userId);
-
-        var owners = await _db.WorkspaceMembers.CountAsync(m => m.WorkspaceId == workspaceId && m.Role == WorkspaceRole.Owner, cancellationToken);
-        MembershipRules.EnsureCanChangeRole(actorRole, member.Role, request.Role, owners, actorId == userId);
-
-        if (member.Role != request.Role)
+        var (member, changed) = await _db.InTransactionAsync(async ct =>
         {
-            member.ChangeRole(request.Role);
-            await _db.SaveChangesAsync(cancellationToken);
+            // Rules about owners are checked against the committed state: two owners stepping down at
+            // the same time must not leave the workspace without one.
+            await _db.LockWorkspaceAsync(workspaceId, ct);
+            var actorRole = await CurrentRoleAsync(workspaceId, actorId, ct);
 
+            var member = await _db.WorkspaceMembers.Include(m => m.User)
+                .FirstOrDefaultAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId, ct)
+                ?? throw new NotFoundException("Member", userId);
+
+            var owners = await _db.WorkspaceMembers.CountAsync(m => m.WorkspaceId == workspaceId && m.Role == WorkspaceRole.Owner, ct);
+            MembershipRules.EnsureCanChangeRole(actorRole, member.Role, request.Role, owners, actorId == userId);
+
+            if (member.Role == request.Role)
+                return (member, false);
+
+            member.ChangeRole(request.Role);
+            await _db.SaveChangesAsync(ct);
+            return (member, true);
+        }, cancellationToken);
+
+        if (changed && userId != actorId)
+        {
             var workspaceName = await _db.Workspaces.Where(w => w.Id == workspaceId).Select(w => w.Name).FirstAsync(cancellationToken);
-            if (userId != actorId)
-            {
-                await _notifications.SendAsync(
-                    [new Notification(userId, workspaceId, NotificationType.RoleChanged, $"Your role in {workspaceName} is now {request.Role}", null, _clock.GetUtcNow())],
-                    cancellationToken);
-            }
+            await _notifications.SendAsync(
+                [new Notification(userId, workspaceId, NotificationType.RoleChanged, $"Your role in {workspaceName} is now {request.Role}", null, _clock.GetUtcNow())],
+                cancellationToken);
         }
 
         return ToDto(member);
@@ -195,17 +204,20 @@ internal sealed class WorkspaceService : IWorkspaceService
 
     public async Task RemoveMemberAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken = default)
     {
-        var actorRole = await _access.DemandMemberAsync(workspaceId, cancellationToken);
+        await _access.DemandMemberAsync(workspaceId, cancellationToken);
         var actorId = _currentUser.RequireUserId();
-
-        var member = await _db.WorkspaceMembers.FirstOrDefaultAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId, cancellationToken)
-            ?? throw new NotFoundException("Member", userId);
-
-        var owners = await _db.WorkspaceMembers.CountAsync(m => m.WorkspaceId == workspaceId && m.Role == WorkspaceRole.Owner, cancellationToken);
-        MembershipRules.EnsureCanRemove(actorRole, member.Role, owners, actorId == userId);
 
         await _db.InTransactionAsync(async ct =>
         {
+            await _db.LockWorkspaceAsync(workspaceId, ct);
+            var actorRole = await CurrentRoleAsync(workspaceId, actorId, ct);
+
+            var member = await _db.WorkspaceMembers.FirstOrDefaultAsync(m => m.WorkspaceId == workspaceId && m.UserId == userId, ct)
+                ?? throw new NotFoundException("Member", userId);
+
+            var owners = await _db.WorkspaceMembers.CountAsync(m => m.WorkspaceId == workspaceId && m.Role == WorkspaceRole.Owner, ct);
+            MembershipRules.EnsureCanRemove(actorRole, member.Role, owners, actorId == userId);
+
             // Grants that only made sense while the user was a member go with the membership.
             await _db.ProjectMembers.Where(m => m.WorkspaceId == workspaceId && m.UserId == userId).ExecuteDeleteAsync(ct);
             await _db.TeamMembers.Where(m => m.WorkspaceId == workspaceId && m.UserId == userId).ExecuteDeleteAsync(ct);
@@ -216,6 +228,15 @@ internal sealed class WorkspaceService : IWorkspaceService
             return true;
         }, cancellationToken);
     }
+
+    /// <summary>
+    /// The actor's role read under the workspace lock, not from the access cache, so a role that was
+    /// just taken away cannot be used once more.
+    /// </summary>
+    private async Task<WorkspaceRole> CurrentRoleAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken) =>
+        await _db.WorkspaceMembers.Where(m => m.WorkspaceId == workspaceId && m.UserId == userId)
+            .Select(m => (WorkspaceRole?)m.Role).FirstOrDefaultAsync(cancellationToken)
+        ?? throw new ForbiddenException();
 
     public async Task<InvitationDto> InviteAsync(Guid workspaceId, CreateInvitationRequest request, CancellationToken cancellationToken = default)
     {

@@ -134,6 +134,16 @@ public sealed class AppDbContext : DbContext, IAppDbContext
             .ToListAsync(cancellationToken);
     }
 
+    public async Task LockWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken = default)
+    {
+        if (!Database.IsRelational())
+            return;
+
+        await Database
+            .SqlQuery<Guid>($"SELECT id AS \"Value\" FROM workspaces WHERE id = {workspaceId} FOR UPDATE")
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<int> NextTaskNumberAsync(Guid projectId, CancellationToken cancellationToken = default)
     {
         if (!Database.IsRelational())

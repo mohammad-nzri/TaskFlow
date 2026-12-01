@@ -68,6 +68,12 @@ public interface IAppDbContext
     Task LockBoardAsync(Guid projectId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Inside a transaction, takes the workspace's row lock so membership changes that depend on the
+    /// number of owners (role changes, removals, leaving) run one at a time.
+    /// </summary>
+    Task LockWorkspaceAsync(Guid workspaceId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Atomically reserves the next task number of a project.
     /// </summary>
     Task<int> NextTaskNumberAsync(Guid projectId, CancellationToken cancellationToken = default);
