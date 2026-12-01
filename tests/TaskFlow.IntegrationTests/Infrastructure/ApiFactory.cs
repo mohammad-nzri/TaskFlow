@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using StackExchange.Redis;
 using TaskFlow.Infrastructure.Persistence;
 
 namespace TaskFlow.IntegrationTests.Infrastructure;
@@ -91,6 +92,30 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         catch (NpgsqlException)
         {
             // PostgresFixture removes anything left over at the end of the run.
+        }
+
+        await RemoveRedisKeysAsync();
+    }
+
+    private async Task RemoveRedisKeysAsync()
+    {
+        if (_postgres.RedisConnectionString is null)
+            return;
+
+        try
+        {
+            await using var redis = await ConnectionMultiplexer.ConnectAsync(_postgres.RedisConnectionString);
+            var database = redis.GetDatabase();
+            foreach (var server in redis.GetServers())
+            {
+                var keys = server.Keys(pattern: $"{DatabaseName}:*", pageSize: 500).ToArray();
+                if (keys.Length > 0)
+                    await database.KeyDeleteAsync(keys);
+            }
+        }
+        catch (RedisException)
+        {
+            // The keys expire on their own; cleaning up is a courtesy.
         }
     }
 }

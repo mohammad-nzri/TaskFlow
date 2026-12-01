@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using TaskFlow.IntegrationTests.Infrastructure;
 
@@ -38,6 +39,30 @@ public sealed class IsolationTests : IntegrationTestBase
         await factory.DisposeAsync();
 
         (await Postgres.ListDatabasesAsync(factory.DatabaseName)).Should().BeEmpty();
+    }
+
+    [SkippableFact]
+    public async Task Disposing_a_factory_removes_its_redis_keys()
+    {
+        SkipWhenPostgresIsUnavailable();
+        Skip.If(Postgres.RedisConnectionString is null, "Redis is not configured for this run.");
+        var factory = new ApiFactory(Postgres);
+        using (var client = factory.CreateClient())
+        {
+            var login = await client.PostAsJsonAsync("/api/auth/login", new { email = "sara@taskflow.local", password = ApiFactory.DemoPassword });
+            var auth = await login.Content.ReadFromJsonAsync<AuthResult>();
+            client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", auth!.AccessToken);
+            (await client.GetAsync("/api/workspaces")).EnsureSuccessStatusCode();
+        }
+
+        await using var redis = await StackExchange.Redis.ConnectionMultiplexer.ConnectAsync(Postgres.RedisConnectionString!);
+        var server = redis.GetServers()[0];
+        var pattern = $"{factory.DatabaseName}:*";
+        server.Keys(pattern: pattern).Should().NotBeEmpty();
+
+        await factory.DisposeAsync();
+
+        server.Keys(pattern: pattern).Should().BeEmpty();
     }
 
     [SkippableFact]
