@@ -222,6 +222,13 @@ internal sealed class WorkspaceService : IWorkspaceService
             await _db.ProjectMembers.Where(m => m.WorkspaceId == workspaceId && m.UserId == userId).ExecuteDeleteAsync(ct);
             await _db.TeamMembers.Where(m => m.WorkspaceId == workspaceId && m.UserId == userId).ExecuteDeleteAsync(ct);
 
+            // So do their inbox entries for the workspace (titles and comment excerpts they may no
+            // longer read) and their open assignments.
+            await _db.Notifications.Where(n => n.UserId == userId && n.WorkspaceId == workspaceId).ExecuteDeleteAsync(ct);
+            var assigned = await _db.Tasks.Where(t => t.WorkspaceId == workspaceId && t.AssigneeId == userId && t.CompletedAt == null).ToListAsync(ct);
+            foreach (var task in assigned)
+                task.AssignTo(null, actorId);
+
             member.MarkRemoved();
             _db.WorkspaceMembers.Remove(member);
             await _db.SaveChangesAsync(ct);

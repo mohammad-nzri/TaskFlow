@@ -7,6 +7,7 @@ using TaskFlow.Application.Security;
 using TaskFlow.Domain.Entities;
 using TaskFlow.Domain.Enums;
 using TaskFlow.Domain.Events;
+using TaskFlow.Domain.Security;
 using TaskFlow.SharedKernel.Mediator;
 
 namespace TaskFlow.Application.EventHandlers;
@@ -16,7 +17,8 @@ namespace TaskFlow.Application.EventHandlers;
 /// </summary>
 /// <remarks>
 /// Comments notify the assignee, the reporter and anyone mentioned with <c>@FirstName</c> or
-/// <c>@FullNameWithoutSpaces</c>, as long as the mentioned member can see the project.
+/// <c>@FullNameWithoutSpaces</c>. Only people who can currently see the project are notified: an
+/// assignee or reporter who was removed from the workspace or the project gets nothing.
 /// </remarks>
 internal sealed partial class TaskNotificationsHandler :
     INotificationHandler<TaskAssignedEvent>,
@@ -43,7 +45,7 @@ internal sealed partial class TaskNotificationsHandler :
             return;
 
         var context = await LoadContextAsync(e.TaskId, e.ActorId, cancellationToken);
-        if (context is null)
+        if (context is null || !await CanSeeProjectAsync(e.WorkspaceId, e.ProjectId, assigneeId, cancellationToken))
             return;
 
         await _sender.SendAsync(
@@ -59,13 +61,20 @@ internal sealed partial class TaskNotificationsHandler :
             return;
 
         var body = await _db.Comments.AsNoTracking().Where(c => c.Id == e.CommentId).Select(c => c.Body).FirstOrDefaultAsync(cancellationToken);
-        var mentioned = body is null ? [] : await MentionedMembersAsync(e.WorkspaceId, e.ProjectId, body, cancellationToken);
-        var recipients = new[] { context.AssigneeId, context.ReporterId }
+        var candidates = new[] { context.AssigneeId, context.ReporterId }
             .Where(id => id is not null)
             .Select(id => id!.Value)
-            .Concat(mentioned)
+            .Concat(body is null || !body.Contains('@') ? [] : MentionedMembers(await WorkspaceMembersAsync(e.WorkspaceId, cancellationToken), body))
             .Where(id => id != e.AuthorId)
-            .Distinct();
+            .Distinct()
+            .ToList();
+
+        var recipients = new List<Guid>();
+        foreach (var userId in candidates)
+        {
+            if (await CanSeeProjectAsync(e.WorkspaceId, e.ProjectId, userId, cancellationToken))
+                recipients.Add(userId);
+        }
 
         var now = _clock.GetUtcNow();
         await _sender.SendAsync(
@@ -74,7 +83,19 @@ internal sealed partial class TaskNotificationsHandler :
             cancellationToken);
     }
 
-    private async Task<IReadOnlyList<Guid>> MentionedMembersAsync(Guid workspaceId, Guid projectId, string body, CancellationToken cancellationToken)
+    private async Task<bool> CanSeeProjectAsync(Guid workspaceId, Guid projectId, Guid userId, CancellationToken cancellationToken) =>
+        await _access.GetProjectAccessAsync(workspaceId, projectId, userId, cancellationToken) is { } access
+        && access.Can(ProjectPermissions.Read);
+
+    private async Task<IReadOnlyList<(Guid Id, string DisplayName)>> WorkspaceMembersAsync(Guid workspaceId, CancellationToken cancellationToken) =>
+        (await _db.WorkspaceMembers.AsNoTracking()
+            .Where(m => m.WorkspaceId == workspaceId)
+            .Join(_db.Users, m => m.UserId, u => u.Id, (m, u) => new { u.Id, u.DisplayName })
+            .ToListAsync(cancellationToken))
+        .Select(m => (m.Id, m.DisplayName))
+        .ToList();
+
+    private static IEnumerable<Guid> MentionedMembers(IReadOnlyList<(Guid Id, string DisplayName)> members, string body)
     {
         var handles = MentionPattern().Matches(body)
             .Select(m => m.Groups[1].Value.ToLowerInvariant())
@@ -83,26 +104,15 @@ internal sealed partial class TaskNotificationsHandler :
             .ToHashSet();
 
         if (handles.Count == 0)
-            return [];
+            yield break;
 
-        var members = await _db.WorkspaceMembers.AsNoTracking()
-            .Where(m => m.WorkspaceId == workspaceId)
-            .Join(_db.Users, m => m.UserId, u => u.Id, (m, u) => new { u.Id, u.DisplayName })
-            .ToListAsync(cancellationToken);
-
-        var result = new List<Guid>();
         foreach (var member in members)
         {
             var name = member.DisplayName.ToLowerInvariant();
             var first = name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? name;
-            if (!handles.Contains(first) && !handles.Contains(name.Replace(" ", string.Empty, StringComparison.Ordinal)))
-                continue;
-
-            if (await _access.GetProjectAccessAsync(workspaceId, projectId, member.Id, cancellationToken) is not null)
-                result.Add(member.Id);
+            if (handles.Contains(first) || handles.Contains(name.Replace(" ", string.Empty, StringComparison.Ordinal)))
+                yield return member.Id;
         }
-
-        return result;
     }
 
     [GeneratedRegex(@"(?<![\w@])@([\p{L}\p{N}._-]{2,40})", RegexOptions.CultureInvariant)]

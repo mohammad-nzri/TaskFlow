@@ -74,6 +74,24 @@ public sealed class JobsTests : IntegrationTestBase
     }
 
     [SkippableFact]
+    public async Task Reminders_skip_assignees_who_can_no_longer_see_the_project()
+    {
+        SkipWhenPostgresIsUnavailable();
+        using var alex = await ClientForAsync(ApiFactory.AdminEmail);
+        var workspace = await DemoWorkspaceAsync(alex);
+        var mobile = await ProjectAsync(alex, workspace.Id, "MOB");
+        var omidId = await UserIdAsync(alex, workspace.Id, Omid);
+        var engineering = (await GetAsync<List<TeamResult>>(alex, $"/api/workspaces/{workspace.Id}/teams")).Single(t => t.Name == "Engineering");
+        var task = await ReadAsync<TaskResult>(await CreateTaskAsync(alex, workspace.Id, mobile.Id,
+            new { title = "Due soon, private", assigneeId = omidId, dueDate = DateTimeOffset.UtcNow.AddHours(6) }));
+
+        (await alex.DeleteAsync($"/api/workspaces/{workspace.Id}/teams/{engineering.Id}/members/{omidId}")).EnsureSuccessStatusCode();
+        await RunAsync(sp => sp.GetRequiredService<DueDateReminderJob>().RunAsync());
+
+        (await Factory.DbAsync(db => db.Notifications.CountAsync(n => n.TaskId == task.Id && n.Type == NotificationType.TaskDueSoon))).Should().Be(0);
+    }
+
+    [SkippableFact]
     public async Task The_daily_digest_runs_once_per_day()
     {
         SkipWhenPostgresIsUnavailable();

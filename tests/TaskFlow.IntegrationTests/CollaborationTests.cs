@@ -286,6 +286,43 @@ public sealed class CollaborationTests : IntegrationTestBase
 
         await act.Should().ThrowAsync<Exception>();
     }
+
+    [SkippableFact]
+    public async Task Removing_a_member_clears_their_inbox_and_open_assignments_in_the_workspace()
+    {
+        SkipWhenPostgresIsUnavailable();
+        using var sara = await ClientForAsync(Sara);
+        var workspace = await DemoWorkspaceAsync(sara);
+        var web = await ProjectAsync(sara, workspace.Id, "WEB");
+        var linaId = await UserIdAsync(sara, workspace.Id, Lina);
+        var task = await ReadAsync<TaskResult>(await CreateTaskAsync(sara, workspace.Id, web.Id, new { title = "For Lina", assigneeId = linaId }));
+        (await Factory.DbAsync(db => db.Notifications.CountAsync(n => n.UserId == linaId && n.WorkspaceId == workspace.Id))).Should().BeGreaterThan(0);
+
+        (await sara.DeleteAsync($"/api/workspaces/{workspace.Id}/members/{linaId}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await Factory.DbAsync(db => db.Notifications.CountAsync(n => n.UserId == linaId && n.WorkspaceId == workspace.Id))).Should().Be(0);
+        (await Factory.DbAsync(db => db.Tasks.CountAsync(t => t.WorkspaceId == workspace.Id && t.AssigneeId == linaId && t.CompletedAt == null))).Should().Be(0);
+        var reloaded = await GetAsync<TaskResult>(sara, $"/api/workspaces/{workspace.Id}/tasks/{task.Id}");
+        reloaded.Assignee.Should().BeNull();
+    }
+
+    [SkippableFact]
+    public async Task Comments_do_not_notify_an_assignee_who_lost_access_to_the_project()
+    {
+        SkipWhenPostgresIsUnavailable();
+        using var alex = await ClientForAsync(ApiFactory.AdminEmail);
+        var workspace = await DemoWorkspaceAsync(alex);
+        var mobile = await ProjectAsync(alex, workspace.Id, "MOB");
+        var omidId = await UserIdAsync(alex, workspace.Id, Omid);
+        var engineering = (await GetAsync<List<TeamResult>>(alex, $"/api/workspaces/{workspace.Id}/teams")).Single(t => t.Name == "Engineering");
+        var task = await ReadAsync<TaskResult>(await CreateTaskAsync(alex, workspace.Id, mobile.Id, new { title = "Private work", assigneeId = omidId }));
+
+        (await alex.DeleteAsync($"/api/workspaces/{workspace.Id}/teams/{engineering.Id}/members/{omidId}")).EnsureSuccessStatusCode();
+        await ReadAsync<CommentResult>(await alex.PostAsJsonAsync($"/api/workspaces/{workspace.Id}/tasks/{task.Id}/comments", new { body = "Secret roadmap details" }));
+
+        (await Factory.DbAsync(db => db.Notifications.CountAsync(n => n.UserId == omidId && n.TaskId == task.Id && n.Type == Domain.Enums.NotificationType.CommentAdded)))
+            .Should().Be(0);
+    }
 }
 
 public sealed record UnreadCount(int Count);

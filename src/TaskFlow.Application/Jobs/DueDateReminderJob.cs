@@ -2,15 +2,18 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Features.Notifications;
+using TaskFlow.Application.Security;
 using TaskFlow.Domain.Entities;
 using TaskFlow.Domain.Enums;
+using TaskFlow.Domain.Security;
 
 namespace TaskFlow.Application.Jobs;
 
 /// <summary>
 /// Reminds assignees about open tasks that are due within <see cref="Window"/>. Each task is claimed
 /// with a conditional update before the notification is created, so overlapping runs (or two servers)
-/// never remind twice.
+/// never remind twice. Assignees who can no longer see the project (removed from the workspace, or
+/// from a private project) are not reminded; the task is still marked so it is not looked at again.
 /// </summary>
 public sealed class DueDateReminderJob
 {
@@ -19,13 +22,15 @@ public sealed class DueDateReminderJob
 
     private readonly IAppDbContext _db;
     private readonly INotificationSender _sender;
+    private readonly IAccessControl _access;
     private readonly TimeProvider _clock;
     private readonly ILogger<DueDateReminderJob> _logger;
 
-    public DueDateReminderJob(IAppDbContext db, INotificationSender sender, TimeProvider clock, ILogger<DueDateReminderJob> logger)
+    public DueDateReminderJob(IAppDbContext db, INotificationSender sender, IAccessControl access, TimeProvider clock, ILogger<DueDateReminderJob> logger)
     {
         _db = db;
         _sender = sender;
+        _access = access;
         _clock = clock;
         _logger = logger;
     }
@@ -69,6 +74,10 @@ public sealed class DueDateReminderJob
                     .ExecuteUpdateAsync(s => s.SetProperty(t => t.ReminderSentAt, now), cancellationToken);
 
                 if (claimed == 0)
+                    continue;
+
+                var access = await _access.GetProjectAccessAsync(task.WorkspaceId, task.ProjectId, task.AssigneeId!.Value, cancellationToken);
+                if (access is null || !access.Can(ProjectPermissions.Read))
                     continue;
 
                 var title = task.DueDate < now ? $"{task.Key} is overdue" : $"{task.Key} is due soon";
