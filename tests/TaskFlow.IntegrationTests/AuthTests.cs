@@ -127,6 +127,38 @@ public sealed class AuthTests : IntegrationTestBase
     }
 
     [SkippableFact]
+    public async Task A_refresh_that_fails_to_save_the_new_token_leaves_the_old_one_usable()
+    {
+        SkipWhenPostgresIsUnavailable();
+        var login = await LoginAsync(Lina);
+        using var client = CreateClient();
+
+        // Make the insert of the replacement token fail after the old token was claimed.
+        await Factory.DbAsync(async db =>
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE FUNCTION fail_refresh_insert() RETURNS trigger LANGUAGE plpgsql AS
+                $$ BEGIN RAISE EXCEPTION 'simulated failure'; END $$;
+                CREATE TRIGGER fail_refresh_insert BEFORE INSERT ON refresh_tokens
+                FOR EACH ROW EXECUTE FUNCTION fail_refresh_insert();
+                """);
+            return 0;
+        });
+
+        var failed = await client.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = login.RefreshToken });
+
+        await Factory.DbAsync(async db =>
+        {
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_refresh_insert ON refresh_tokens; DROP FUNCTION fail_refresh_insert();");
+            return 0;
+        });
+
+        ((int)failed.StatusCode).Should().BeGreaterThanOrEqualTo(500);
+        var retry = await client.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = login.RefreshToken });
+        retry.StatusCode.Should().Be(HttpStatusCode.OK, "a failed rotation must not burn the token the client still holds");
+    }
+
+    [SkippableFact]
     public async Task Parallel_refreshes_with_one_token_produce_a_single_winner()
     {
         SkipWhenPostgresIsUnavailable();

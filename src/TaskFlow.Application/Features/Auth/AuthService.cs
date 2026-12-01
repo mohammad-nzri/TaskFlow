@@ -166,23 +166,30 @@ internal sealed class AuthService : IAuthService
         var next = NewRefreshToken(user.Id, stored.FamilyId, now, out var rawToken);
 
         // Claim the old token with a filter on it still being active. When two requests race with the same
-        // token, only one update matches; the other is treated exactly like a replayed token.
-        var claimed = await _db.RefreshTokens
-            .Where(t => t.Id == stored.Id && t.RevokedAt == null)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(t => t.RevokedAt, now)
-                .SetProperty(t => t.RevokedReason, "rotated")
-                .SetProperty(t => t.ReplacedById, next.Id), cancellationToken);
+        // token, only one update matches; the other is treated exactly like a replayed token. The claim and
+        // the new token are saved in one transaction, so a failed save leaves the old token usable.
+        var claimed = await _db.InTransactionAsync(async ct =>
+        {
+            var rows = await _db.RefreshTokens
+                .Where(t => t.Id == stored.Id && t.RevokedAt == null)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(t => t.RevokedAt, now)
+                    .SetProperty(t => t.RevokedReason, "rotated")
+                    .SetProperty(t => t.ReplacedById, next.Id), ct);
+            if (rows == 0)
+                return false;
 
-        if (claimed == 0)
+            _db.RefreshTokens.Add(next);
+            await _db.SaveChangesAsync(ct);
+            return true;
+        }, cancellationToken);
+
+        if (!claimed)
         {
             await RevokeFamilyAsync(stored.FamilyId, "reuse_detected", now, cancellationToken);
             _logger.LogWarning("Parallel refresh with the same token for user {UserId}; family {FamilyId} revoked", user.Id, stored.FamilyId);
             throw new AuthenticationFailedException("refresh_token_reused", "This refresh token was already used. Sign in again.");
         }
-
-        _db.RefreshTokens.Add(next);
-        await _db.SaveChangesAsync(cancellationToken);
 
         return Response(user, rawToken, next.ExpiresAt);
     }
