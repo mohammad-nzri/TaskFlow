@@ -506,7 +506,7 @@ dotnet test tests/TaskFlow.IntegrationTests
   task rules, cursors, sequential ids, mediator pipeline (including failing event handlers), memory
   cache, JWT and BCrypt, and application services on the EF Core in-memory provider with a fake clock,
   including the permission checks inside each service.
-- **Integration tests** (124): the real API through `WebApplicationFactory` on PostgreSQL. Every test gets
+- **Integration tests** (130): the real API through `WebApplicationFactory` on PostgreSQL. Every test gets
   its own database (`taskflow_test_<run>_<n>`), created by migrations and dropped afterwards;
   leftovers of crashed runs older than six hours are dropped at the next start. They cover registration,
   refresh rotation and reuse detection under parallel requests, revocation of issued tokens, rate limits,
