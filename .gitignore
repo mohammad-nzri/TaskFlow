@@ -9,6 +9,8 @@ obj/
 !.vscode/launch.json
 .idea/
 *.swp
+nupkg/
+*.nupkg
 
 ## Test results
 TestResults/
@@ -20,9 +22,30 @@ coverage/
 logs/
 *.log
 
-## Secrets
-appsettings.*.local.json
+## Secrets and local configuration
 .env
+.env.*
+!.env.example
+appsettings.*.local.json
+secrets.json
+*.pfx
+*.p12
+*.key
+*.pem
+
+## Local data (anchored so a source folder named Data is not ignored on case-insensitive systems)
+/data/
+/uploads/
+**/wwwroot/uploads/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.bak
+*.dump
+
+## Front-end tooling
+node_modules/
 
 ## OS
 .DS_Store
