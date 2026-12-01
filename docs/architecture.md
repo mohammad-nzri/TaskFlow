@@ -51,9 +51,10 @@ both its own id and the workspace id. Access is resolved once per request:
 | Two owners stepping down or leaving at the same time | Row lock on the workspace; owner count and the actor's role are re-read under the lock |
 | Duplicate task on retry | Unique `(user_id, scope, key)` plus body fingerprint |
 | Two tasks with the same number | Atomic `UPDATE ... RETURNING` on the project |
-| Double reminder from overlapping job runs | Conditional update on `reminder_sent_at IS NULL` before notifying |
-| Two digests in one day | Digest skipped when one already exists since midnight UTC |
-| Refresh token used twice in parallel | Conditional revoke; the loser is treated as reuse |
+| Double reminder from overlapping job runs | Conditional update on `reminder_sent_at IS NULL`, in the same transaction that stores the notification |
+| Two digests in one day | Digest skipped when one already exists since midnight UTC; the check and the inserts run under a transaction-scoped advisory lock |
+| Refresh token used twice in parallel | Conditional revoke and the new token in one transaction; the loser is treated as reuse |
+| Two managers demoted or removed at the same time | Row lock on the project; the manager count is re-read under the lock |
 | Stale cache after a write | Event handlers remove keys by prefix after the commit |
 
 ## Authentication
@@ -76,7 +77,7 @@ they can no longer see; and a hub filter re-checks the session before every hub 
 sweep (`Realtime:RevalidateSeconds`) re-checks everything, for changes made through another instance.
 
 The Hangfire dashboard cannot send a bearer header, so a system admin exchanges the access token for a
-short-lived `HttpOnly`, `SameSite=Strict` cookie scoped to the dashboard path. The dashboard filter
+short-lived `HttpOnly`, `SameSite=Strict` cookie scoped to the dashboard path (`Secure` outside Development). The dashboard filter
 validates it like a bearer token on every request, stamp and admin flag included.
 
 ## Refresh tokens

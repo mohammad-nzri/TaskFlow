@@ -11,8 +11,25 @@ idempotent creates, background jobs on Hangfire and an audit trail written by an
 
 ![Board](docs/screenshots/board.png)
 
+## Quick start
+
+Requirements: .NET 8 SDK and a PostgreSQL 14+ server reachable with the default connection string
+(`Host=localhost;Port=5432;Database=taskflow;Username=postgres;Password=postgres`, or set
+`ConnectionStrings__Postgres`).
+
+```bash
+git clone <this repository> TaskFlow && cd TaskFlow
+dotnet run --project src/TaskFlow.API --launch-profile http
+```
+
+Open http://localhost:5100 and sign in as `sara@taskflow.local` / `Demo123!` (more accounts under
+[Demo accounts](#demo-accounts-development-and-compose)); Swagger is at http://localhost:5100/swagger.
+The database, schema and demo data are created on the first start. Redis is optional. See
+[Getting started](#getting-started) for Docker Compose and HTTPS.
+
 ## Contents
 
+- [Quick start](#quick-start)
 - [Features](#features)
 - [Tech stack](#tech-stack)
 - [Architecture](#architecture)
@@ -391,7 +408,7 @@ also deletes their notifications for that workspace and unassigns their open tas
 | --- | --- | --- |
 | `notification` | user | A stored notification: `TaskAssigned`, `CommentAdded` (comments on own or assigned tasks, mentions), `TaskDueSoon`, `DailyDigest`, `InvitationReceived`, `RoleChanged` |
 | `boardChanged` | project | `{ projectId, taskId, kind, actorId }` with `kind` one of `created`, `updated`, `moved`, `assigned`, `deleted`, `commented`, `board` |
-| `projectChanged` | workspace | `{ workspaceId, projectId }` when a project is renamed, archived or its access changes |
+| `projectChanged` | workspace, or only the users who can see a private project | `{ workspaceId, projectId }` when a project is renamed, archived or its access changes |
 | `membershipChanged` | user | `{ workspaceId, role }` when the user's workspace role changes or they are removed (`role: null`) |
 | `sessionEnded` | connection | Sent before the server closes a connection whose session is no longer valid |
 
@@ -403,13 +420,13 @@ clients connected to any instance.
 
 | Job | Default schedule | What it does |
 | --- | --- | --- |
-| `due-date-reminders` | every 15 minutes | Notifies assignees about open tasks due within 24 hours; each task is claimed with a conditional update, so overlapping runs never remind twice |
-| `daily-digest` | 06:00 UTC | One summary per user and workspace: open, due today and overdue tasks; skipped if already sent today |
+| `due-date-reminders` | every 15 minutes | Notifies assignees about open tasks due within 24 hours; each task is claimed with a conditional update in the same transaction that stores the notification, so overlapping runs never remind twice and a failed run is retried by the next one |
+| `daily-digest` | 06:00 UTC | One summary per user and workspace: open, due today and overdue tasks; skipped if already sent today, and runs under a database lock so two servers cannot both send |
 | `cleanup` | 03:30 UTC | Deletes read notifications, expired tokens, idempotency records, old invitations and audit rows |
 
 The dashboard at `/hangfire` is for system admins only. A signed-in system admin calls
 `POST /api/auth/jobs-dashboard-session` (the demo client has a *Jobs* link), which sets a short-lived
-HttpOnly cookie; the dashboard re-validates the token, the security stamp and the admin flag on every
+HttpOnly, SameSite=Strict cookie (Secure outside Development); the dashboard re-validates the token, the security stamp and the admin flag on every
 request. Run several API instances with `Hangfire:ServerEnabled=false` on all but the job workers.
 
 ## Caching
@@ -470,11 +487,11 @@ export TASKFLOW_TEST_REDIS="localhost:6379"   # optional
 dotnet test tests/TaskFlow.IntegrationTests
 ```
 
-- **Unit tests** (108): role permissions, effective project access, membership rules, card positioning,
+- **Unit tests** (113): role permissions, effective project access, membership rules, card positioning,
   task rules, cursors, sequential ids, mediator pipeline (including failing event handlers), memory
   cache, JWT and BCrypt, and application services on the EF Core in-memory provider with a fake clock,
   including the permission checks inside each service.
-- **Integration tests** (114): the real API through `WebApplicationFactory` on PostgreSQL. Every test gets
+- **Integration tests** (124): the real API through `WebApplicationFactory` on PostgreSQL. Every test gets
   its own database (`taskflow_test_<run>_<n>`), created by migrations and dropped afterwards;
   leftovers of crashed runs older than six hours are dropped at the next start. They cover registration,
   refresh rotation and reuse detection under parallel requests, revocation of issued tokens, rate limits,
@@ -482,7 +499,7 @@ dotnet test tests/TaskFlow.IntegrationTests
   parallel moves and creates, stale versions, idempotency under parallel retries, search and paging,
   comments, mentions and notifications over SignalR, live updates stopping after access is lost, hub
   connections closed on sign-out, cache invalidation, a Redis server that stops answering, audit
-  masking, jobs and the dashboard guard.
+  masking, jobs (including failed and parallel runs) and the dashboard guard.
 - **Without `TASKFLOW_TEST_POSTGRES`** the integration tests start PostgreSQL in a container with
   Testcontainers when Docker is available, and are **skipped** otherwise (the run still passes, so check
   the skipped count). Set `TASKFLOW_REQUIRE_DB=1` to make a missing database fail the run instead; CI
@@ -530,6 +547,25 @@ Before a real deployment:
 - Run migrations as a release step (`Database:MigrateOnStartup=false` on the instances) and back up
   PostgreSQL.
 - Move the demo client to its own deployment if it grows; it is plain JavaScript without a build step.
+
+### Known gaps
+
+- Domain events are handled in-process after the commit; there is no outbox. If the process stops
+  between the commit and the handlers, a cache entry may stay stale until it expires and a live update
+  may be missed (stored notifications are not affected).
+- The audit trail covers inserts, updates and deletes of auditable entities through `SaveChanges`.
+  Bulk statements (`ExecuteUpdate`/`ExecuteDelete`), team memberships, task labels and checklist items
+  are not audited, and audit rows are deleted after `Retention:AuditLogDays`.
+- Project managers can still change settings, members and columns of an archived project; only task
+  and comment changes are blocked until it is restored.
+- `POST /api/workspaces/{id}/invitations` returns the invitation token to the inviting admin, because
+  the only email sender writes to the log (without the body). Remove it from the response once a real
+  sender is configured.
+- The jobs dashboard relies on its SameSite=Strict cookie against cross-site requests; Hangfire's own
+  pages have no antiforgery token.
+- `TaskFlow.Application` references EF Core (relational) for queries, so it is not persistence-agnostic.
+- The Docker image, the Compose file and the GitHub Actions workflow have not been run as part of this
+  repository's local checks; the same build and test commands were run directly.
 
 ## License
 
