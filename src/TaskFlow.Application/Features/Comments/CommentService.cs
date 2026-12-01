@@ -118,7 +118,13 @@ internal sealed class CommentService : ICommentService
         var userId = _currentUser.RequireUserId();
         var comment = await FindAsync(workspaceId, taskId, commentId, cancellationToken);
 
-        if (comment.AuthorId != userId)
+        if (comment.AuthorId == userId)
+        {
+            // Authors need the same right they needed to write the comment. That also refuses
+            // changes to archived projects (project_archived).
+            await _access.DemandProjectAsync(workspaceId, task.ProjectId, ProjectPermissions.Comment, cancellationToken);
+        }
+        else
         {
             // Moderation: project managers may remove other people's comments.
             var access = await _access.DemandProjectAsync(workspaceId, task.ProjectId, ProjectPermissions.Read, cancellationToken);

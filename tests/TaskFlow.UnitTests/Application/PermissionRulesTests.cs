@@ -68,6 +68,34 @@ public sealed class PermissionRulesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Authors_cannot_delete_their_comments_once_the_project_is_archived()
+    {
+        var comment = await _app.AsAsync(_member, sp => sp.GetRequiredService<ICommentService>()
+            .AddAsync(_workspace.Id, _webTask.Id, new SaveCommentRequest("Mine")));
+        await _app.AsAsync(_owner, sp => sp.GetRequiredService<IProjectService>().SetArchivedAsync(_workspace.Id, _web.Id, true));
+
+        var act = () => _app.AsAsync(_member, sp => sp.GetRequiredService<ICommentService>().DeleteAsync(_workspace.Id, _webTask.Id, comment.Id));
+
+        (await act.Should().ThrowAsync<ConflictException>()).Which.Code.Should().Be("project_archived");
+        (await _app.DbAsync(db => Task.FromResult(db.Comments.Count(c => c.Id == comment.Id)))).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Authors_who_lost_the_right_to_comment_cannot_delete_their_comments()
+    {
+        await _app.AsAsync(_owner, sp => sp.GetRequiredService<IProjectService>()
+            .SetMemberAsync(_workspace.Id, _secret.Id, _member.Id, new SetProjectMemberRequest(ProjectRole.Editor)));
+        var comment = await _app.AsAsync(_member, sp => sp.GetRequiredService<ICommentService>()
+            .AddAsync(_workspace.Id, _secretTask.Id, new SaveCommentRequest("Mine")));
+        await _app.AsAsync(_owner, sp => sp.GetRequiredService<IProjectService>()
+            .SetMemberAsync(_workspace.Id, _secret.Id, _member.Id, new SetProjectMemberRequest(ProjectRole.Viewer)));
+
+        var act = () => _app.AsAsync(_member, sp => sp.GetRequiredService<ICommentService>().DeleteAsync(_workspace.Id, _secretTask.Id, comment.Id));
+
+        await act.Should().ThrowAsync<ForbiddenException>();
+    }
+
+    [Fact]
     public async Task Viewers_cannot_edit_checklists()
     {
         var act = () => _app.AsAsync(_viewer, sp => sp.GetRequiredService<IMediator>()
