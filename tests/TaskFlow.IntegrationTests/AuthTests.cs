@@ -243,6 +243,20 @@ public sealed class AuthTests : IntegrationTestBase
     }
 
     [SkippableFact]
+    public async Task The_jobs_dashboard_cookie_is_secure_outside_development()
+    {
+        SkipWhenPostgresIsUnavailable();
+        var admin = await LoginAsync(ApiFactory.AdminEmail);
+        using var client = CreateClient(admin.AccessToken);
+
+        var response = await client.PostAsync("/api/auth/jobs-dashboard-session", null);
+
+        var cookie = response.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("tf_jobs=", StringComparison.Ordinal));
+        cookie.Should().ContainEquivalentOf("secure", "a TLS-terminating proxy makes the request look like plain http");
+        cookie.Should().ContainEquivalentOf("httponly");
+    }
+
+    [SkippableFact]
     public async Task System_admin_rights_are_checked_on_every_request()
     {
         SkipWhenPostgresIsUnavailable();

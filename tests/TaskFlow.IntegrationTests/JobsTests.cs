@@ -184,7 +184,8 @@ public sealed class JobsDashboardTests : IntegrationTestBase
         bearerOnly.DefaultRequestHeaders.Authorization = new("Bearer", sara.AccessToken);
         (await bearerOnly.GetAsync("/hangfire")).StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
 
-        using var browser = Factory.CreateClient(new() { HandleCookies = true });
+        // The cookie is Secure outside Development, so the browser has to talk https to send it back.
+        using var browser = Factory.CreateClient(new() { HandleCookies = true, BaseAddress = new Uri("https://localhost") });
         browser.DefaultRequestHeaders.Authorization = new("Bearer", admin.AccessToken);
         var session = await browser.PostAsync("/api/auth/jobs-dashboard-session", null);
         session.StatusCode.Should().Be(HttpStatusCode.NoContent);

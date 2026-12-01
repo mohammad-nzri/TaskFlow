@@ -125,7 +125,7 @@ public sealed class AuthController : ApiControllerBase
     [Authorize(Roles = JwtTokenService.SystemAdminRole)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
-    public IActionResult JobsDashboardSession([FromServices] IOptions<HangfireOptions> hangfire, [FromServices] IOptions<JwtOptions> jwt)
+    public IActionResult JobsDashboardSession([FromServices] IOptions<HangfireOptions> hangfire, [FromServices] IOptions<JwtOptions> jwt, [FromServices] IWebHostEnvironment environment)
     {
         var header = Request.Headers.Authorization.ToString();
         if (!header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
@@ -134,7 +134,9 @@ public sealed class AuthController : ApiControllerBase
         Response.Cookies.Append(DashboardCookie.Name, header["Bearer ".Length..].Trim(), new CookieOptions
         {
             HttpOnly = true,
-            Secure = Request.IsHttps,
+            // Behind a TLS-terminating proxy the request looks like plain http, so only Development
+            // (where the dashboard may really be opened over http) sends the cookie without Secure.
+            Secure = Request.IsHttps || !environment.IsDevelopment(),
             SameSite = SameSiteMode.Strict,
             Path = hangfire.Value.DashboardPath,
             MaxAge = TimeSpan.FromMinutes(jwt.Value.AccessTokenMinutes)
