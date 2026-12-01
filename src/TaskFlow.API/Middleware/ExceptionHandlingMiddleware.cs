@@ -65,7 +65,8 @@ public sealed class ExceptionHandlingMiddleware
                 return ProblemResponses.Create(context, StatusCodes.Status409Conflict,
                     "A resource with the same unique value already exists.", "duplicate_key");
 
-            case NpgsqlException or TimeoutException:
+            // Only database failures: a Redis timeout never reaches this point because the cache falls back.
+            case NpgsqlException:
                 return ProblemResponses.Create(context, StatusCodes.Status503ServiceUnavailable,
                     "The database is temporarily unavailable. Please retry shortly.", "database_unavailable");
 

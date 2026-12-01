@@ -12,6 +12,7 @@ using StackExchange.Redis;
 using TaskFlow.API.Hubs;
 using TaskFlow.API.Security;
 using TaskFlow.Application.Abstractions;
+using TaskFlow.Infrastructure.Caching;
 using TaskFlow.Infrastructure.Identity;
 using TaskFlow.Infrastructure.Jobs;
 
@@ -217,8 +218,8 @@ public static class ServiceCollectionExtensions
         {
             signalR.AddStackExchangeRedis(options =>
             {
-                options.Configuration = ConfigurationOptions.Parse(configuration.GetConnectionString("Redis")!);
-                options.Configuration.AbortOnConnectFail = false;
+                var redisOptions = configuration.GetSection(RedisOptions.SectionName).Get<RedisOptions>() ?? new RedisOptions();
+                options.Configuration = redisOptions.Configure(ConfigurationOptions.Parse(configuration.GetConnectionString("Redis")!));
                 options.Configuration.ChannelPrefix = RedisChannel.Literal(configuration.GetValue("Redis:InstanceName", "taskflow:") + "signalr");
             });
         }

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using StackExchange.Redis;
 using TaskFlow.Application.Abstractions;
 using TaskFlow.Application.Caching;
@@ -53,14 +54,14 @@ public sealed class InfrastructureStartup : IStartupApplication
         }
         else
         {
+            var redisOptions = configuration.GetSection(RedisOptions.SectionName).Get<RedisOptions>() ?? new RedisOptions();
             services.AddSingleton<IConnectionMultiplexer>(_ =>
-            {
-                var redisOptions = ConfigurationOptions.Parse(redis);
-                redisOptions.AbortOnConnectFail = false;
-                return ConnectionMultiplexer.Connect(redisOptions);
-            });
+                ConnectionMultiplexer.Connect(redisOptions.Configure(ConfigurationOptions.Parse(redis))));
             services.AddSingleton<ICacheBase, RedisCacheBase>();
-            health.AddRedis(sp => sp.GetRequiredService<IConnectionMultiplexer>(), name: "redis", tags: ["ready"]);
+
+            // Without Redis the API still serves every request from PostgreSQL, so the instance stays in rotation.
+            health.AddRedis(sp => sp.GetRequiredService<IConnectionMultiplexer>(), name: "redis",
+                failureStatus: HealthStatus.Degraded, tags: ["ready"], timeout: TimeSpan.FromSeconds(1));
         }
 
         services.AddSingleton<IPasswordHasher>(_ => new BCryptPasswordHasher(configuration.GetValue("Security:PasswordWorkFactor", BCryptPasswordHasher.WorkFactor)));

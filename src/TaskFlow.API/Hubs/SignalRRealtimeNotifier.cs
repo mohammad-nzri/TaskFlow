@@ -18,28 +18,36 @@ public sealed class SignalRRealtimeNotifier : IRealtimeNotifier
         _logger = logger;
     }
 
-    public Task ToUsersAsync(IEnumerable<Guid> userIds, string eventName, object payload, CancellationToken cancellationToken = default) =>
-        SafeSendAsync(() => _hub.Clients.Groups(userIds.Select(NotificationsHub.UserGroup).ToList()).SendAsync(eventName, payload, cancellationToken), eventName);
+    public Task ToUsersAsync(IEnumerable<Guid> userIds, string eventName, object payload, CancellationToken cancellationToken = default)
+    {
+        var groups = userIds.Select(NotificationsHub.UserGroup).ToList();
+        return SafeSendAsync(() => _hub.Clients.Groups(groups).SendAsync(eventName, payload, CancellationToken.None), eventName);
+    }
 
     public Task ToProjectAsync(Guid projectId, string eventName, object payload, CancellationToken cancellationToken = default) =>
-        SafeSendAsync(() => _hub.Clients.Group(NotificationsHub.ProjectGroup(projectId)).SendAsync(eventName, payload, cancellationToken), eventName);
+        SafeSendAsync(() => _hub.Clients.Group(NotificationsHub.ProjectGroup(projectId)).SendAsync(eventName, payload, CancellationToken.None), eventName);
 
     public Task ToWorkspaceAsync(Guid workspaceId, string eventName, object payload, CancellationToken cancellationToken = default) =>
-        SafeSendAsync(() => _hub.Clients.Group(NotificationsHub.WorkspaceGroup(workspaceId)).SendAsync(eventName, payload, cancellationToken), eventName);
+        SafeSendAsync(() => _hub.Clients.Group(NotificationsHub.WorkspaceGroup(workspaceId)).SendAsync(eventName, payload, CancellationToken.None), eventName);
 
     /// <summary>
     /// Real-time delivery is best effort: the change is already saved and notifications are in the
-    /// inbox, so a failed push must not fail the request.
+    /// inbox, so a failed or slow push (for example a backplane that does not answer) must neither fail
+    /// nor delay the request. The send runs in the background and failures are only logged.
     /// </summary>
-    private async Task SafeSendAsync(Func<Task> send, string eventName)
+    private Task SafeSendAsync(Func<Task> send, string eventName)
     {
-        try
+        _ = Task.Run(async () =>
         {
-            await send();
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogWarning(ex, "Real-time push of {Event} failed", eventName);
-        }
+            try
+            {
+                await send();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Real-time push of {Event} failed", eventName);
+            }
+        });
+        return Task.CompletedTask;
     }
 }
