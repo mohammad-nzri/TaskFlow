@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
-using TaskFlow.SharedKernel.Mediator.Internal;
 using Microsoft.Extensions.DependencyInjection;
+using TaskFlow.SharedKernel.Mediator.Internal;
 
 namespace TaskFlow.SharedKernel.Mediator;
 

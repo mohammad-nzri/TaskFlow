@@ -1,6 +1,6 @@
-using TaskFlow.Infrastructure.Logging;
-using TaskFlow.Infrastructure.Hosting;
 using Serilog;
+using TaskFlow.Infrastructure.Hosting;
+using TaskFlow.Infrastructure.Logging;
 
 Log.Logger = new LoggerConfiguration()
     .WriteTo.Console()

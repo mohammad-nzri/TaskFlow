@@ -1,9 +1,9 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Serilog;
 using TaskFlow.API.Extensions;
 using TaskFlow.API.Hubs;
 using TaskFlow.API.Middleware;
 using TaskFlow.Infrastructure.Hosting;
-using Serilog;
 
 namespace TaskFlow.API;
 

@@ -1,8 +1,8 @@
 using System.Reflection;
-using TaskFlow.SharedKernel.Modules;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using TaskFlow.SharedKernel.Modules;
 
 namespace TaskFlow.Infrastructure.Hosting;
 
